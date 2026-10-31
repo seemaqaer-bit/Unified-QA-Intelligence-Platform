@@ -1,0 +1,184 @@
+﻿import re
+
+
+FAILURE_RULES = [
+    {
+        "category": "timeout",
+        "keywords": ["timeout", "timed out", "timeoutexception"],
+        "cause": "The operation did not complete within the expected time.",
+        "recommendation": "Check application response time, wait conditions and network delays.",
+        "severity": "high",
+        "confidence": 0.90,
+        "debugging_steps": [
+            "Check test execution logs and timeout duration.",
+            "Verify application and API response times.",
+            "Review explicit wait conditions.",
+            "Check network delays and service availability."
+        ],
+    },
+    {
+        "category": "locator",
+        "keywords": [
+            "nosuchelement",
+            "element not found",
+            "locator not found",
+            "strict mode violation",
+        ],
+        "cause": "The requested UI element could not be located.",
+        "recommendation": "Verify the locator, DOM structure and element visibility.",
+        "severity": "medium",
+        "confidence": 0.90,
+        "debugging_steps": [
+            "Verify the locator strategy.",
+            "Inspect the current DOM structure.",
+            "Check element visibility and enabled state.",
+            "Review page loading and synchronization."
+        ],
+    },
+
+        {
+        "category": "authentication",
+            "keywords": [
+        "login error",
+        "login failed",
+        "login unauthorized",
+        "login returned 401",
+        "authentication failed",
+        "authentication error",
+        "unauthenticated",
+        "session expired",
+        "invalid credentials",
+        "access denied",
+            ],
+        "cause": "The application may have failed to authenticate the user or maintain a valid session.",
+        "recommendation": "Verify login credentials, authentication response, session state and authorization.",
+        "severity": "high",
+        "confidence": 0.88,
+        "debugging_steps": [
+            "Verify the username and password used by the test.",
+            "Check the login API response and HTTP status.",
+            "Verify session cookies, tokens and expiration.",
+            "Check whether the user has the required permissions.",
+            "Reproduce the login flow and inspect browser or API logs."
+        ],
+    },
+    {
+        "category": "assertion",
+        "keywords": [
+            "assertionerror",
+            "assertion failed",
+            "expected",
+            "actual",
+            "toequal",
+            "tobe",
+        ],
+        "cause": "The actual result did not match the expected result.",
+        "recommendation": "Verify expected values, actual application behavior and test assertions.",
+        "severity": "medium",
+        "confidence": 0.85,
+        "debugging_steps": [
+            "Compare expected and actual values.",
+            "Verify test data and application response.",
+            "Check assertion conditions and test logic.",
+            "Reproduce the failure and inspect execution logs."
+        ],
+    },
+    {
+        "category": "network",
+        "keywords": [
+            "connection refused",
+            "connectionerror",
+            "network error",
+            "connection reset",
+        ],
+        "cause": "The application or service may be unreachable.",
+        "recommendation": "Check server availability, network connectivity and service configuration.",
+        "severity": "high",
+        "confidence": 0.85,
+        "debugging_steps": [
+            "Check whether the application server is running.",
+            "Verify endpoint and network connectivity.",
+            "Review server and proxy logs.",
+            "Check firewall and service configuration."
+        ],
+    },
+    {
+        "category": "api",
+        "keywords": [
+            "status code",
+            "http error",
+            "response code",
+            "bad request",
+            "internal server error",
+            "unauthorized",
+        ],
+        "cause": "The API response may not match the expected behavior.",
+        "recommendation": "Verify endpoint, request payload, authentication and HTTP response.",
+        "severity": "high",
+        "confidence": 0.80,
+        "debugging_steps": [
+            "Verify API endpoint and HTTP method.",
+            "Validate request headers and payload.",
+            "Check authentication and authorization.",
+            "Review response status code and response body."
+        ],
+    },
+]
+
+
+FRAMEWORK_INSIGHTS = {
+    "playwright": "Review Playwright locator auto-waiting, browser trace, page state and assertion details.",
+    "selenium": "Review Selenium WebDriver logs, explicit waits, locator strategy and browser console.",
+}
+
+
+def analyze_failure(
+    error_message: str | None,
+    stack_trace: str | None = None,
+    framework: str | None = None,
+):
+    error_text = " ".join(
+        filter(None, [error_message, stack_trace])
+    ).lower()
+
+    framework_name = (framework or "unknown").strip().lower()
+
+    framework_insight = FRAMEWORK_INSIGHTS.get(
+        framework_name,
+        "Review framework execution logs, test configuration and environment."
+    )
+
+    for rule in FAILURE_RULES:
+        if any(keyword in error_text for keyword in rule["keywords"]):
+            return {
+                "framework": framework,
+                "failure_category": rule["category"],
+                "probable_cause": rule["cause"],
+                "root_cause": rule["cause"],
+                "severity": rule["severity"],
+                "recommendation": rule["recommendation"],
+                "qa_recommendation": rule["recommendation"],
+                "debugging_steps": rule["debugging_steps"],
+                "framework_insight": framework_insight,
+                "confidence": rule["confidence"],
+                "analysis_type": "rule_based",
+            }
+
+    return {
+        "framework": framework,
+        "failure_category": "unknown",
+        "probable_cause": "Insufficient information to identify the root cause.",
+        "root_cause": "Insufficient information to identify the root cause.",
+        "severity": "unknown",
+        "recommendation": "Review the complete error message, stack trace and execution logs.",
+        "qa_recommendation": "Collect more failure details before deciding the next action.",
+        "debugging_steps": [
+            "Review the complete error message.",
+            "Inspect the stack trace and execution logs.",
+            "Check test data and environment configuration.",
+            "Reproduce the failure to collect more evidence."
+        ],
+        "framework_insight": framework_insight,
+        "confidence": 0.0,
+        "analysis_type": "rule_based",
+    }

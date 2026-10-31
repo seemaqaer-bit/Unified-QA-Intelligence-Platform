@@ -1,0 +1,65 @@
+﻿import hashlib
+import re
+
+
+ANSI_ESCAPE_PATTERN = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
+
+PLAYWRIGHT_COMMENT_PATTERN = re.compile(
+    r"\s*//\s*object\.is equality",
+    re.IGNORECASE
+)
+
+MEMORY_ADDRESS_PATTERN = re.compile(
+    r"0x[0-9a-f]+",
+    re.IGNORECASE
+)
+
+
+def normalize_error(error_message, stack_trace=None):
+    source = error_message or stack_trace
+
+    if not source or not source.strip():
+        return None
+
+    source = ANSI_ESCAPE_PATTERN.sub("", source)
+
+    source = PLAYWRIGHT_COMMENT_PATTERN.sub("", source)
+
+    source = MEMORY_ADDRESS_PATTERN.sub(
+        "<memory-address>", source
+    )
+
+    source = source.lower()
+    source = re.sub(r"\s+", " ", source).strip()
+
+    return source
+
+
+def generate_failure_fingerprint(
+    framework,
+    failure_category,
+    error_message,
+    stack_trace=None
+):
+    normalized_error = normalize_error(
+        error_message,
+        stack_trace
+    )
+
+    if normalized_error is None:
+        return None
+
+    fingerprint_data = "|".join([
+        (framework or "unknown").lower().strip(),
+        (failure_category or "unknown").lower().strip(),
+        normalized_error
+    ])
+
+    fingerprint = hashlib.sha256(
+        fingerprint_data.encode("utf-8")
+    ).hexdigest()
+
+    return {
+        "fingerprint": fingerprint,
+        "normalized_error": normalized_error
+    }
