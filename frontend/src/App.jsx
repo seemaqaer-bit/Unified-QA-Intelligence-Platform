@@ -6,6 +6,9 @@ import React, {
 } from "react";
 
 import "./App.css";
+import TestDataIntelligence from "./components/TestDataIntelligence";
+import TestDataGenerator from "./components/TestDataGenerator";
+import RequirementTraceability from "./components/RequirementTraceability";
 
 const API_URL = "http://127.0.0.1:8000";
 
@@ -1050,11 +1053,33 @@ const loadCorrelationData = useCallback(async () => {
 
       {loading ? (
         <p>Loading dashboard...</p>
-      ) : (
+           ) : (
         <>
+
+          {/* Test Data Intelligence */}
+          <TestDataIntelligence />
+
+          {/* Test Data Generator */}
+          <TestDataGenerator />
+          
+          {/* Requirement Traceability Matrix */}
+          <RequirementTraceability />
+
+          {/* Test Data Intelligence */}
+          <TestDataIntelligence />
+
+          {/* Test Data Generator */}
+          <TestDataGenerator />
+
+          {/* Requirement Traceability Matrix */}
+          <RequirementTraceability />
+
+          {/* Summary Cards */}
+          <section className="summary-grid"></section>
 
           {/* Summary Cards */}
           <section className="summary-grid">
+          
             <div className="summary-card">
               <h3>Total Runs</h3>
               <h2>{totals.totalRuns}</h2>

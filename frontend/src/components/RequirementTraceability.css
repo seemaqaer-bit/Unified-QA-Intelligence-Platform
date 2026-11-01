@@ -1,0 +1,283 @@
+.rtm-section {
+  margin: 28px 0;
+  padding: 24px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  color: #1f2937;
+}
+
+.rtm-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.rtm-header h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  color: #111827;
+}
+
+.rtm-header p {
+  margin: 0;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.rtm-header button {
+  padding: 10px 18px;
+  border: none;
+  border-radius: 7px;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rtm-header button:hover {
+  background: #1d4ed8;
+}
+
+.rtm-header-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rtm-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.rtm-summary-card {
+  padding: 18px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+
+.rtm-summary-card span {
+  display: block;
+  margin-bottom: 10px;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.rtm-summary-card strong {
+  font-size: 25px;
+  color: #111827;
+}
+
+.rtm-card {
+  margin-top: 20px;
+  padding: 20px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+
+.rtm-card h3 {
+  margin: 0 0 14px;
+  color: #111827;
+  font-size: 17px;
+}
+
+.rtm-card p {
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.rtm-table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.rtm-table-wrapper table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.rtm-table-wrapper th,
+.rtm-table-wrapper td {
+  padding: 13px 14px;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.rtm-table-wrapper th {
+  background: #f3f4f6;
+  color: #374151;
+  font-weight: 600;
+}
+
+.rtm-table-wrapper td {
+  color: #4b5563;
+}
+
+.rtm-table-wrapper tr:last-child td {
+  border-bottom: none;
+}
+
+.rtm-error {
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
+  color: #b91c1c;
+  font-size: 14px;
+}
+
+@media (max-width: 600px) {
+  .rtm-section {
+    padding: 15px;
+  }
+
+  .rtm-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .rtm-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rtm-card {
+    padding: 14px;
+  }
+}
+.rtm-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.rtm-card input,
+.rtm-card select,
+.rtm-card textarea {
+  width: 100%;
+  padding: 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.rtm-card textarea {
+  min-height: 90px;
+  margin-bottom: 12px;
+  resize: vertical;
+}
+
+.rtm-card form button {
+  padding: 10px 16px;
+  margin-right: 8px;
+  border: none;
+  border-radius: 6px;
+  background: #2563eb;
+  color: white;
+  cursor: pointer;
+}
+
+.rtm-card form button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .rtm-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rtm-ac-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.rtm-ac-header h3 {
+  margin-bottom: 6px;
+}
+
+.rtm-ac-header button {
+  padding: 10px 16px;
+  background: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.rtm-ac-header button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rtm-ac-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 500px;
+  margin-bottom: 15px;
+}
+
+.rtm-ac-selector label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rtm-ac-selector select {
+  padding: 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  background: white;
+}
+
+.rtm-selected-requirement {
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.rtm-ac-form {
+  padding: 18px;
+  margin: 18px 0;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.rtm-ac-form h4,
+.rtm-ac-list h4 {
+  margin: 0 0 14px;
+  color: #1f2937;
+}
+
+.rtm-ac-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  resize: vertical;
+}
+
+.rtm-ac-list {
+  margin-top: 22px;
+}
+
+.rtm-ac-list > p {
+  color: #6b7280;
+  font-size: 14px;
+}

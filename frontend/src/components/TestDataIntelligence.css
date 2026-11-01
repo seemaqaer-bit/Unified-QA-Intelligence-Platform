@@ -1,0 +1,333 @@
+
+.tdi-section {
+  margin: 28px 0;
+  padding: 24px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+}
+
+.tdi-header {
+  margin-bottom: 20px;
+}
+
+.tdi-header h2 {
+  margin: 0 0 6px;
+  color: #1f2937;
+}
+
+.tdi-header p {
+  margin: 0;
+  color: #6b7280;
+}
+
+.tdi-input-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+
+.tdi-card,
+.tdi-result-card,
+.tdi-metric-card {
+  padding: 18px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.tdi-card label {
+  display: block;
+  margin-bottom: 10px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.tdi-card textarea {
+  width: 100%;
+  min-height: 190px;
+  padding: 12px;
+  resize: vertical;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.tdi-card input {
+  width: 100%;
+  padding: 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  box-sizing: border-box;
+}
+
+.tdi-card .tdi-rules-label {
+  margin-top: 18px;
+}
+
+.tdi-analyze-button {
+  margin-top: 16px;
+  padding: 11px 20px;
+  border: none;
+  border-radius: 7px;
+  background: #2563eb;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tdi-analyze-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.tdi-error {
+  margin-top: 18px;
+  padding: 12px;
+  border-radius: 7px;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.tdi-results {
+  margin-top: 26px;
+}
+
+.tdi-results h3 {
+  margin-bottom: 16px;
+}
+
+.tdi-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.tdi-metric-card span {
+  display: block;
+  margin-bottom: 8px;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.tdi-metric-card strong {
+  font-size: 25px;
+  color: #1f2937;
+}
+
+.tdi-result-card {
+  margin-top: 14px;
+}
+
+.tdi-result-card h4 {
+  margin: 0 0 12px;
+  color: #374151;
+}
+
+.tdi-result-card p {
+  color: #6b7280;
+}
+
+.tdi-status {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tdi-status-passed {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.tdi-status-failed {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.tdi-table-wrapper {
+  overflow-x: auto;
+}
+
+.tdi-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.tdi-table th,
+.tdi-table td {
+  padding: 11px;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 13px;
+}
+
+.tdi-table th {
+  background: #f9fafb;
+  color: #374151;
+}
+
+@media (max-width: 768px) {
+  .tdi-input-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tdi-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Auto Fix Suggestions */
+
+.tdi-fix-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.tdi-fix-header h4 {
+  margin-bottom: 5px;
+}
+
+.tdi-fix-header p {
+  margin: 0;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.tdi-fix-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tdi-fix-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+
+.tdi-fix-details strong {
+  color: #1f2937;
+  font-size: 15px;
+}
+
+.tdi-fix-details p {
+  margin: 7px 0;
+  font-size: 13px;
+}
+
+.tdi-fix-details small {
+  color: #6b7280;
+}
+
+.tdi-invalid-value {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.tdi-suggested-value {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.tdi-apply-button,
+.tdi-apply-all-button {
+  padding: 9px 16px;
+  border: none;
+  border-radius: 7px;
+  background: #2563eb;
+  color: white;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.tdi-apply-button:disabled,
+.tdi-apply-all-button:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}
+
+.tdi-fix-success {
+  margin-top: 15px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #ecfdf5;
+  color: #166534;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .tdi-fix-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+/* Test Data Intelligence layout fix */
+
+.tdi-input-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.tdi-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tdi-card label {
+  display: block;
+  margin: 0 0 5px;
+}
+
+.tdi-card input,
+.tdi-card textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  visibility: visible;
+  opacity: 1;
+  color: #1f2937;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  padding: 12px;
+}
+
+.tdi-card textarea {
+  min-height: 190px;
+  resize: vertical;
+  font-family: Consolas, monospace;
+}
+
+.tdi-card .tdi-rules-label {
+  margin-top: 12px;
+}
+
+.tdi-analyze-button {
+  display: inline-block;
+  width: fit-content;
+  margin-top: 10px;
+}
+
+@media (max-width: 768px) {
+  .tdi-input-grid {
+    grid-template-columns: 1fr;
+  }
+} 
+

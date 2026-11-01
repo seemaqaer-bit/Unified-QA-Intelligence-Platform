@@ -1,13 +1,19 @@
-
-from typing import Literal
+from typing import Literal, Any
 from pathlib import Path
 import sqlite3
-from failure_analyzer import analyze_failure
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from requirement_intelligence import analyze_requirements
+
+from failure_analyzer import analyze_failure
+from test_data_intelligence import analyze_test_data
 from failure_fingerprint import generate_failure_fingerprint
+from test_data_generator import (
+    generate_test_data,
+    validate_test_data
+)
 
 
 app = FastAPI(title="Unified QA Intelligence Platform")
@@ -50,6 +56,63 @@ class FailureAnalysisRequest(BaseModel):
     framework: str
     error_message: str
     stack_trace: str | None = None
+class TestDataAnalysisRequest(BaseModel):
+    test_data: dict[str, Any]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataGenerationRequest(BaseModel):
+    test_type: Literal["valid", "invalid", "boundary", "random"]
+    count: int = Field(default=5, ge=1, le=100)
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataValidationRequest(BaseModel):
+    records: list[dict[str, Any]]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class RequirementAnalysisRequest(BaseModel):
+    requirement_text: str = Field(min_length=1)
+class RequirementCreateRequest(BaseModel):
+    project: str = Field(min_length=1)
+    requirement_key: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str | None = None
+    requirement_type: Literal[
+        "epic", "feature", "user_story",
+        "pbi", "brd", "frd", "other"
+    ] = "user_story"
+    priority: Literal[
+        "low", "medium", "high", "critical"
+    ] = "medium"
+
+
+class AcceptanceCriteriaCreateRequest(BaseModel):
+    requirement_id: int = Field(gt=0)
+    criterion_key: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+
+class RTMTestCaseCreateRequest(BaseModel):
+    project: str = Field(min_length=1)
+    test_case_key: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    scenario_type: Literal[
+        "positive", "negative", "boundary",
+        "api", "integration", "other"
+    ] = "positive"
+    steps: str | None = None
+    expected_result: str | None = None
+
+
+class RequirementTestCaseMappingRequest(BaseModel):
+    requirement_id: int = Field(gt=0)
+    acceptance_criteria_id: int | None = Field(default=None, gt=0)
+    test_case_id: int = Field(gt=0)
 
 STATUSES = [
     "passed", "failed", "skipped",
@@ -60,6 +123,10 @@ STATUSES = [
 def get_connection():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+
+    # Enable foreign key constraints
+    conn.execute("PRAGMA foreign_keys = ON")
+
     return conn
 
 
@@ -94,6 +161,81 @@ def initialize_database():
                     REFERENCES test_runs(id)
                     ON DELETE CASCADE
             )
+        """)
+         # RTM Module: Requirements
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS requirements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                requirement_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT,
+                requirement_type TEXT NOT NULL DEFAULT 'user_story',
+                priority TEXT NOT NULL DEFAULT 'medium',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, requirement_key)
+            )
+        """)
+
+        # RTM Module: Acceptance Criteria
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS acceptance_criteria (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requirement_id INTEGER NOT NULL,
+                criterion_key TEXT NOT NULL,
+                description TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(requirement_id)
+                    REFERENCES requirements(id)
+                    ON DELETE CASCADE,
+                UNIQUE(requirement_id, criterion_key)
+            )
+        """)
+
+        # RTM Module: Test Cases
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS rtm_test_cases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                test_case_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                scenario_type TEXT NOT NULL DEFAULT 'positive',
+                steps TEXT,
+                expected_result TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, test_case_key)
+            )
+        """)
+
+        # RTM Module: Requirement-to-Test Case Mapping
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS requirement_test_case_map (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requirement_id INTEGER NOT NULL,
+                acceptance_criteria_id INTEGER,
+                test_case_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(requirement_id)
+                    REFERENCES requirements(id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(acceptance_criteria_id)
+                    REFERENCES acceptance_criteria(id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(test_case_id)
+                    REFERENCES rtm_test_cases(id)
+                    ON DELETE CASCADE,
+                UNIQUE(requirement_id, acceptance_criteria_id, test_case_id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_rtm_requirements_project
+            ON requirements(project)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_rtm_test_cases_project
+            ON rtm_test_cases(project)
         """)
 
         existing_columns = {
@@ -1206,4 +1348,805 @@ def get_flaky_test_trends(
         "tests_with_flaky_history": len(test_trends),
         "test_trends": test_trends
     }
+@app.post("/api/test-data/analyze")
+def analyze_test_data_endpoint(
+    request: TestDataAnalysisRequest
+):
+    try:
+        result = analyze_test_data(
+            test_data=request.test_data,
+            required_fields=request.required_fields,
+            field_rules=request.field_rules
+        )
 
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+@app.post("/api/test-data/generate")
+def generate_test_data_endpoint(
+    request: TestDataGenerationRequest
+):
+    try:
+        return generate_test_data(
+            test_type=request.test_type,
+            count=request.count,
+            required_fields=request.required_fields,
+            field_rules=request.field_rules
+        )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+@app.post("/api/test-data/validate")
+def validate_test_data_endpoint(
+    request: TestDataValidationRequest
+):
+    try:
+        result = validate_test_data(
+            records=request.records,
+            required_fields=request.required_fields,
+            field_rules=request.field_rules
+        )
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+@app.post("/api/requirements/analyze")
+def analyze_requirements_endpoint(
+    request: RequirementAnalysisRequest
+):
+    try:
+        return analyze_requirements(
+            requirement_text=request.requirement_text
+        )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+# =====================================================
+# RTM MODULE - REQUIREMENT MANAGEMENT
+# =====================================================
+
+@app.post("/api/rtm/requirements")
+def create_requirement(request: RequirementCreateRequest):
+
+    try:
+        with get_connection() as conn:
+
+            cursor = conn.execute("""
+                INSERT INTO requirements (
+                    project,
+                    requirement_key,
+                    title,
+                    description,
+                    requirement_type,
+                    priority
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                request.project.strip(),
+                request.requirement_key.strip(),
+                request.title.strip(),
+                request.description,
+                request.requirement_type,
+                request.priority
+            ))
+
+            requirement_id = cursor.lastrowid
+
+            row = conn.execute("""
+                SELECT * FROM requirements
+                WHERE id = ?
+            """, (requirement_id,)).fetchone()
+
+        return {
+            "message": "Requirement created successfully",
+            "requirement": dict(row)
+        }
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Requirement key already exists in this project."
+        )
+
+
+@app.get("/api/rtm/requirements")
+def get_requirements(project: str | None = None):
+
+    with get_connection() as conn:
+
+        if project:
+            rows = conn.execute("""
+                SELECT *
+                FROM requirements
+                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                ORDER BY id DESC
+            """, (project,)).fetchall()
+
+        else:
+            rows = conn.execute("""
+                SELECT *
+                FROM requirements
+                ORDER BY id DESC
+            """).fetchall()
+
+    return {
+        "total_requirements": len(rows),
+        "requirements": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - ACCEPTANCE CRITERIA
+# =====================================================
+
+@app.post("/api/rtm/acceptance-criteria")
+def create_acceptance_criteria(request: AcceptanceCriteriaCreateRequest):
+
+    with get_connection() as conn:
+
+        requirement = conn.execute("""
+            SELECT id
+            FROM requirements
+            WHERE id = ?
+        """, (request.requirement_id,)).fetchone()
+
+        if not requirement:
+            raise HTTPException(
+                status_code=404,
+                detail="Requirement not found."
+            )
+
+        try:
+            cursor = conn.execute("""
+                INSERT INTO acceptance_criteria (
+                    requirement_id,
+                    criterion_key,
+                    description
+                )
+                VALUES (?, ?, ?)
+            """, (
+                request.requirement_id,
+                request.criterion_key.strip(),
+                request.description.strip()
+            ))
+
+            criterion_id = cursor.lastrowid
+
+            row = conn.execute("""
+                SELECT *
+                FROM acceptance_criteria
+                WHERE id = ?
+            """, (criterion_id,)).fetchone()
+
+            return {
+                "message": "Acceptance criteria created successfully",
+                "acceptance_criteria": dict(row)
+            }
+
+        except sqlite3.IntegrityError:
+            raise HTTPException(
+                status_code=409,
+                detail="Acceptance criteria key already exists for this requirement."
+            )
+
+
+@app.get("/api/rtm/acceptance-criteria/{requirement_id}")
+def get_acceptance_criteria(requirement_id: int):
+
+    with get_connection() as conn:
+
+        requirement = conn.execute("""
+            SELECT id
+            FROM requirements
+            WHERE id = ?
+        """, (requirement_id,)).fetchone()
+
+        if not requirement:
+            raise HTTPException(
+                status_code=404,
+                detail="Requirement not found."
+            )
+
+        rows = conn.execute("""
+            SELECT *
+            FROM acceptance_criteria
+            WHERE requirement_id = ?
+            ORDER BY id ASC
+        """, (requirement_id,)).fetchall()
+
+    return {
+        "requirement_id": requirement_id,
+        "total_acceptance_criteria": len(rows),
+        "acceptance_criteria": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - TEST CASE MANAGEMENT
+# =====================================================
+
+@app.post("/api/rtm/test-cases")
+def create_rtm_test_case(request: RTMTestCaseCreateRequest):
+
+    try:
+        with get_connection() as conn:
+
+            cursor = conn.execute("""
+                INSERT INTO rtm_test_cases (
+                    project,
+                    test_case_key,
+                    title,
+                    scenario_type,
+                    steps,
+                    expected_result
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                request.project.strip(),
+                request.test_case_key.strip(),
+                request.title.strip(),
+                request.scenario_type,
+                request.steps,
+                request.expected_result
+            ))
+
+            test_case_id = cursor.lastrowid
+
+            row = conn.execute("""
+                SELECT *
+                FROM rtm_test_cases
+                WHERE id = ?
+            """, (test_case_id,)).fetchone()
+
+        return {
+            "message": "Test case created successfully",
+            "test_case": dict(row)
+        }
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Test case key already exists in this project."
+        )
+
+
+@app.get("/api/rtm/test-cases")
+def get_rtm_test_cases(project: str | None = None):
+
+    with get_connection() as conn:
+
+        if project:
+            rows = conn.execute("""
+                SELECT *
+                FROM rtm_test_cases
+                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                ORDER BY id DESC
+            """, (project,)).fetchall()
+
+        else:
+            rows = conn.execute("""
+                SELECT *
+                FROM rtm_test_cases
+                ORDER BY id DESC
+            """).fetchall()
+
+    return {
+        "total_test_cases": len(rows),
+        "test_cases": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - REQUIREMENT TEST CASE MAPPING
+# =====================================================
+
+@app.post("/api/rtm/mappings")
+def create_requirement_test_case_mapping(
+    request: RequirementTestCaseMappingRequest
+):
+    try:
+        with get_connection() as conn:
+
+            # 1. Validate requirement
+            requirement = conn.execute("""
+                SELECT id, project, requirement_key, title
+                FROM requirements
+                WHERE id = ?
+            """, (request.requirement_id,)).fetchone()
+
+            if not requirement:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Requirement not found."
+                )
+
+            # 2. Validate test case
+            test_case = conn.execute("""
+                SELECT id, project, test_case_key, title
+                FROM rtm_test_cases
+                WHERE id = ?
+            """, (request.test_case_id,)).fetchone()
+
+            if not test_case:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Test case not found."
+                )
+
+            # 3. Ensure both belong to the same project
+            if requirement["project"].strip().lower() != test_case["project"].strip().lower():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Requirement and test case must belong to the same project."
+                )
+
+            # 4. Validate acceptance criteria if provided
+            if request.acceptance_criteria_id is not None:
+
+                criterion = conn.execute("""
+                    SELECT id
+                    FROM acceptance_criteria
+                    WHERE id = ? AND requirement_id = ?
+                """, (
+                    request.acceptance_criteria_id,
+                    request.requirement_id
+                )).fetchone()
+
+                if not criterion:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Acceptance criteria does not belong to this requirement."
+                    )
+
+            # 5. Check duplicate mapping
+            if request.acceptance_criteria_id is None:
+                existing = conn.execute("""
+                    SELECT id
+                    FROM requirement_test_case_map
+                    WHERE requirement_id = ?
+                    AND test_case_id = ?
+                    AND acceptance_criteria_id IS NULL
+                """, (
+                    request.requirement_id,
+                    request.test_case_id
+                )).fetchone()
+
+            else:
+                existing = conn.execute("""
+                    SELECT id
+                    FROM requirement_test_case_map
+                    WHERE requirement_id = ?
+                    AND test_case_id = ?
+                    AND acceptance_criteria_id = ?
+                """, (
+                    request.requirement_id,
+                    request.test_case_id,
+                    request.acceptance_criteria_id
+                )).fetchone()
+
+            if existing:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This test case is already mapped to the requirement and acceptance criteria."
+                )
+
+            # 6. Create mapping
+            cursor = conn.execute("""
+                INSERT INTO requirement_test_case_map (
+                    requirement_id,
+                    acceptance_criteria_id,
+                    test_case_id
+                )
+                VALUES (?, ?, ?)
+            """, (
+                request.requirement_id,
+                request.acceptance_criteria_id,
+                request.test_case_id
+            ))
+
+            mapping_id = cursor.lastrowid
+
+            mapping = conn.execute("""
+                SELECT
+                    m.id,
+                    m.requirement_id,
+                    r.requirement_key,
+                    m.acceptance_criteria_id,
+                    ac.criterion_key,
+                    m.test_case_id,
+                    tc.test_case_key,
+                    m.created_at
+                FROM requirement_test_case_map m
+                JOIN requirements r
+                    ON r.id = m.requirement_id
+                LEFT JOIN acceptance_criteria ac
+                    ON ac.id = m.acceptance_criteria_id
+                JOIN rtm_test_cases tc
+                    ON tc.id = m.test_case_id
+                WHERE m.id = ?
+            """, (mapping_id,)).fetchone()
+
+        return {
+            "message": "Test case mapped to requirement successfully",
+            "mapping": dict(mapping)
+        }
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Unable to create mapping due to a database constraint."
+        )
+
+
+@app.get("/api/rtm/mappings")
+def get_requirement_test_case_mappings(
+    requirement_id: int | None = None
+):
+    with get_connection() as conn:
+
+        query = """
+            SELECT
+                m.id,
+                m.requirement_id,
+                r.requirement_key,
+                r.title AS requirement_title,
+                m.acceptance_criteria_id,
+                ac.criterion_key,
+                m.test_case_id,
+                tc.test_case_key,
+                tc.title AS test_case_title,
+                tc.scenario_type,
+                m.created_at
+            FROM requirement_test_case_map m
+            JOIN requirements r
+                ON r.id = m.requirement_id
+            LEFT JOIN acceptance_criteria ac
+                ON ac.id = m.acceptance_criteria_id
+            JOIN rtm_test_cases tc
+                ON tc.id = m.test_case_id
+        """
+
+        if requirement_id is not None:
+            query += " WHERE m.requirement_id = ?"
+            rows = conn.execute(
+                query + " ORDER BY m.id DESC",
+                (requirement_id,)
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                query + " ORDER BY m.id DESC"
+            ).fetchall()
+
+    return {
+        "total_mappings": len(rows),
+        "mappings": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - REQUIREMENT COVERAGE REPORT
+# =====================================================
+
+@app.get("/api/rtm/coverage")
+def get_rtm_coverage(project: str | None = None):
+
+    with get_connection() as conn:
+
+        # 1. Fetch requirements
+        requirement_query = """
+            SELECT *
+            FROM requirements
+        """
+        requirement_params = []
+
+        if project:
+            requirement_query += """
+                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+            """
+            requirement_params.append(project)
+
+        requirement_query += " ORDER BY id"
+
+        requirements = conn.execute(
+            requirement_query,
+            requirement_params
+        ).fetchall()
+
+        # 2. Fetch acceptance criteria and their mapped test cases
+        criteria_query = """
+            SELECT
+                ac.id,
+                ac.requirement_id,
+                ac.criterion_key,
+                ac.description,
+                COUNT(DISTINCT m.test_case_id) AS mapped_test_cases
+            FROM acceptance_criteria ac
+            JOIN requirements r
+                ON r.id = ac.requirement_id
+            LEFT JOIN requirement_test_case_map m
+                ON m.acceptance_criteria_id = ac.id
+            WHERE 1 = 1
+        """
+        criteria_params = []
+
+        if project:
+            criteria_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            criteria_params.append(project)
+
+        criteria_query += """
+            GROUP BY ac.id
+            ORDER BY ac.id
+        """
+
+        criteria_rows = conn.execute(
+            criteria_query,
+            criteria_params
+        ).fetchall()
+
+        # 3. Fetch requirement-level mappings
+        direct_mapping_query = """
+            SELECT
+                m.requirement_id,
+                COUNT(DISTINCT m.test_case_id) AS mapped_test_cases
+            FROM requirement_test_case_map m
+            JOIN requirements r
+                ON r.id = m.requirement_id
+            WHERE m.acceptance_criteria_id IS NULL
+        """
+        direct_mapping_params = []
+
+        if project:
+            direct_mapping_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            direct_mapping_params.append(project)
+
+        direct_mapping_query += """
+            GROUP BY m.requirement_id
+        """
+
+        direct_mapping_rows = conn.execute(
+            direct_mapping_query,
+            direct_mapping_params
+        ).fetchall()
+
+        # 4. Fetch test case statistics
+        test_case_query = """
+            SELECT
+                COUNT(DISTINCT tc.id) AS total_test_cases,
+                COUNT(DISTINCT CASE
+                    WHEN m.test_case_id IS NOT NULL
+                    THEN tc.id
+                END) AS mapped_test_cases
+            FROM rtm_test_cases tc
+            LEFT JOIN requirement_test_case_map m
+                ON m.test_case_id = tc.id
+            WHERE 1 = 1
+        """
+        test_case_params = []
+
+        if project:
+            test_case_query += """
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+            """
+            test_case_params.append(project)
+
+        test_case_stats = conn.execute(
+            test_case_query,
+            test_case_params
+        ).fetchone()
+
+        # 5. Fetch scenario type distribution
+        scenario_query = """
+            SELECT
+                tc.scenario_type,
+                COUNT(DISTINCT tc.id) AS total_test_cases,
+                COUNT(DISTINCT CASE
+                    WHEN m.test_case_id IS NOT NULL
+                    THEN tc.id
+                END) AS mapped_test_cases
+            FROM rtm_test_cases tc
+            LEFT JOIN requirement_test_case_map m
+                ON m.test_case_id = tc.id
+            WHERE 1 = 1
+        """
+        scenario_params = []
+
+        if project:
+            scenario_query += """
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+            """
+            scenario_params.append(project)
+
+        scenario_query += """
+            GROUP BY tc.scenario_type
+            ORDER BY tc.scenario_type
+        """
+
+        scenario_rows = conn.execute(
+            scenario_query,
+            scenario_params
+        ).fetchall()
+
+        # 6. Fetch unmapped test cases
+        unmapped_query = """
+            SELECT
+                tc.id,
+                tc.project,
+                tc.test_case_key,
+                tc.title,
+                tc.scenario_type
+            FROM rtm_test_cases tc
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM requirement_test_case_map m
+                WHERE m.test_case_id = tc.id
+            )
+        """
+        unmapped_params = []
+
+        if project:
+            unmapped_query += """
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+            """
+            unmapped_params.append(project)
+
+        unmapped_rows = conn.execute(
+            unmapped_query,
+            unmapped_params
+        ).fetchall()
+
+    # 7. Organize acceptance criteria by requirement
+    criteria_by_requirement = {}
+
+    for row in criteria_rows:
+        criteria_by_requirement.setdefault(
+            row["requirement_id"], []
+        ).append({
+            "acceptance_criteria_id": row["id"],
+            "criterion_key": row["criterion_key"],
+            "description": row["description"],
+            "mapped_test_cases": row["mapped_test_cases"],
+            "status": (
+                "covered"
+                if row["mapped_test_cases"] > 0
+                else "uncovered"
+            )
+        })
+
+    direct_mapping_by_requirement = {
+        row["requirement_id"]: row["mapped_test_cases"]
+        for row in direct_mapping_rows
+    }
+
+    # 8. Calculate requirement coverage
+    fully_covered = 0
+    partially_covered = 0
+    uncovered = 0
+
+    requirement_details = []
+
+    for requirement in requirements:
+
+        requirement_id = requirement["id"]
+
+        criteria = criteria_by_requirement.get(
+            requirement_id, []
+        )
+
+        total_criteria = len(criteria)
+
+        covered_criteria = sum(
+            1 for item in criteria
+            if item["status"] == "covered"
+        )
+
+        direct_mapped_test_cases = (
+            direct_mapping_by_requirement.get(
+                requirement_id, 0
+            )
+        )
+
+        if total_criteria > 0:
+
+            if covered_criteria == total_criteria:
+                status = "fully_covered"
+                fully_covered += 1
+
+            elif covered_criteria > 0 or direct_mapped_test_cases > 0:
+                status = "partially_covered"
+                partially_covered += 1
+
+            else:
+                status = "uncovered"
+                uncovered += 1
+
+        else:
+
+            if direct_mapped_test_cases > 0:
+                status = "fully_covered"
+                fully_covered += 1
+            else:
+                status = "uncovered"
+                uncovered += 1
+
+        requirement_details.append({
+            "requirement_id": requirement_id,
+            "requirement_key": requirement["requirement_key"],
+            "title": requirement["title"],
+            "project": requirement["project"],
+            "priority": requirement["priority"],
+            "total_acceptance_criteria": total_criteria,
+            "covered_acceptance_criteria": covered_criteria,
+            "uncovered_acceptance_criteria": (
+                total_criteria - covered_criteria
+            ),
+            "direct_mapped_test_cases": direct_mapped_test_cases,
+            "coverage_status": status,
+            "acceptance_criteria": criteria
+        })
+
+    total_requirements = len(requirements)
+
+    coverage_percentage = (
+        round(
+            (fully_covered / total_requirements) * 100,
+            2
+        )
+        if total_requirements > 0
+        else 0
+    )
+
+    total_test_cases = test_case_stats["total_test_cases"] or 0
+    mapped_test_cases = test_case_stats["mapped_test_cases"] or 0
+
+    return {
+        "project": project or "all_projects",
+
+        "summary": {
+            "total_requirements": total_requirements,
+            "fully_covered": fully_covered,
+            "partially_covered": partially_covered,
+            "uncovered": uncovered,
+            "coverage_percentage": coverage_percentage,
+            "coverage_formula": (
+                "Fully covered requirements / "
+                "Total requirements * 100"
+            )
+        },
+
+        "test_case_summary": {
+            "total_test_cases": total_test_cases,
+            "mapped_test_cases": mapped_test_cases,
+            "unmapped_test_cases": len(unmapped_rows)
+        },
+
+        "scenario_type_coverage": [
+            {
+                "scenario_type": row["scenario_type"],
+                "total_test_cases": row["total_test_cases"],
+                "mapped_test_cases": row["mapped_test_cases"]
+            }
+            for row in scenario_rows
+        ],
+
+        "requirements": requirement_details,
+
+        "unmapped_test_cases": [
+            dict(row) for row in unmapped_rows
+        ]
+    }
