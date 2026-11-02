@@ -13,143 +13,192 @@ const INITIAL_REQUIREMENT_FORM = {
   priority: "medium"
 };
 
-const INITIAL_AC_FORM = {
-  criterion_key: "",
-  description: ""
+const INITIAL_TEST_CASE_FORM = {
+  test_case_key: "",
+  title: "",
+  scenario_type: "positive",
+  steps: "",
+  expected_result: ""
+};
+
+const getErrorMessage = (data, fallback) => {
+  if (typeof data?.detail === "string") {
+    return data.detail;
+  }
+
+  if (Array.isArray(data?.detail)) {
+    return data.detail
+      .map((item) => item.msg || JSON.stringify(item))
+      .join(", ");
+  }
+
+  return data?.message || fallback;
+};
+
+const getArray = (data, keys = []) => {
+  if (Array.isArray(data)) return data;
+
+  for (const key of keys) {
+    if (Array.isArray(data?.[key])) {
+      return data[key];
+    }
+  }
+
+  return [];
 };
 
 function RequirementTraceability() {
+  // Main data
   const [coverage, setCoverage] = useState(null);
   const [requirements, setRequirements] = useState([]);
   const [testCases, setTestCases] = useState([]);
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState([]);
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  // Requirement form states
+  // Requirement form
   const [showRequirementForm, setShowRequirementForm] = useState(false);
   const [requirementForm, setRequirementForm] = useState(
     INITIAL_REQUIREMENT_FORM
   );
   const [savingRequirement, setSavingRequirement] = useState(false);
-  const [formMessage, setFormMessage] = useState("");
+  const [requirementMessage, setRequirementMessage] = useState("");
 
-  // Acceptance criteria states
+  // Acceptance Criteria
   const [selectedRequirementId, setSelectedRequirementId] = useState("");
-  const [acceptanceCriteria, setAcceptanceCriteria] = useState([]);
-  const [showACForm, setShowACForm] = useState(false);
-  const [acForm, setACForm] = useState(INITIAL_AC_FORM);
-  const [savingAC, setSavingAC] = useState(false);
-  const [acLoading, setACLoading] = useState(false);
-  const [acMessage, setACMessage] = useState("");
+  const [criterionKey, setCriterionKey] = useState("");
+  const [criterionDescription, setCriterionDescription] = useState("");
+  const [savingCriterion, setSavingCriterion] = useState(false);
+  const [criterionMessage, setCriterionMessage] = useState("");
 
-  // Common API error handler
-  const getErrorMessage = (data, fallback) => {
-    const detail = data?.detail;
+  // Test Case form
+  const [showTestCaseForm, setShowTestCaseForm] = useState(false);
+  const [testCaseForm, setTestCaseForm] = useState(
+    INITIAL_TEST_CASE_FORM
+  );
+  const [savingTestCase, setSavingTestCase] = useState(false);
+  const [testCaseMessage, setTestCaseMessage] = useState("");
 
-    if (Array.isArray(detail)) {
-      return detail.map((item) => item.msg).join(", ");
-    }
+  // Requirement-Test Case Mapping
+  const [mappings, setMappings] = useState([]);
+  const [mappingRequirementId, setMappingRequirementId] = useState("");
+  const [mappingAcceptanceCriteriaId, setMappingAcceptanceCriteriaId] =
+    useState("");
+  const [mappingTestCaseId, setMappingTestCaseId] = useState("");
+  const [mappingAcceptanceCriteria, setMappingAcceptanceCriteria] =
+    useState([]);
+  const [savingMapping, setSavingMapping] = useState(false);
+  const [mappingMessage, setMappingMessage] = useState("");
 
-    return detail || fallback;
-  };
+  // General state
+  const [loading, setLoading] = useState(false);
+  const [pageError, setPageError] = useState("");
 
-  // Get requirement database ID
-  const getRequirementId = (item) => {
-    return item.id ?? item.requirement_id;
-  };
+  const getRequirementId = (item) =>
+    item?.id ?? item?.requirement_id;
 
-  // Load RTM dashboard data
+  const getTestCaseId = (item) =>
+    item?.id ?? item?.test_case_id;
+
+  // Load main RTM data
   const loadRTMData = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setPageError("");
 
     try {
-      const params = new URLSearchParams({
-        project: PROJECT
-      });
+      const [coverageResponse, requirementResponse, testCaseResponse] =
+        await Promise.all([
+          fetch(
+            `${API_URL}/api/rtm/coverage?project=${encodeURIComponent(PROJECT)}`
+          ),
+          fetch(
+            `${API_URL}/api/rtm/requirements?project=${encodeURIComponent(PROJECT)}`
+          ),
+          fetch(
+            `${API_URL}/api/rtm/test-cases?project=${encodeURIComponent(PROJECT)}`
+          )
+        ]);
 
-      const [
-        coverageResponse,
-        requirementsResponse,
-        testCasesResponse
-      ] = await Promise.all([
-        fetch(`${API_URL}/api/rtm/coverage?${params}`),
-        fetch(`${API_URL}/api/rtm/requirements?${params}`),
-        fetch(`${API_URL}/api/rtm/test-cases?${params}`)
-      ]);
+      const coverageData = await coverageResponse.json();
+      const requirementData = await requirementResponse.json();
+      const testCaseData = await testCaseResponse.json();
 
       if (!coverageResponse.ok) {
-        throw new Error("Unable to load requirement coverage.");
+        throw new Error(
+          getErrorMessage(coverageData, "Unable to load RTM coverage.")
+        );
       }
 
-      if (!requirementsResponse.ok) {
-        throw new Error("Unable to load requirements.");
+      if (!requirementResponse.ok) {
+        throw new Error(
+          getErrorMessage(requirementData, "Unable to load requirements.")
+        );
       }
 
-      if (!testCasesResponse.ok) {
-        throw new Error("Unable to load test cases.");
+      if (!testCaseResponse.ok) {
+        throw new Error(
+          getErrorMessage(testCaseData, "Unable to load test cases.")
+        );
       }
 
-      const [
-        coverageData,
-        requirementsData,
-        testCasesData
-      ] = await Promise.all([
-        coverageResponse.json(),
-        requirementsResponse.json(),
-        testCasesResponse.json()
+      const requirementList = getArray(requirementData, [
+        "requirements",
+        "items"
       ]);
 
-      const requirementList = requirementsData.requirements || [];
+      const testCaseList = getArray(testCaseData, [
+        "test_cases",
+        "items"
+      ]);
 
       setCoverage(coverageData);
       setRequirements(requirementList);
-      setTestCases(testCasesData.test_cases || []);
+      setTestCases(testCaseList);
 
-      // Select the first requirement automatically
       setSelectedRequirementId((previous) => {
-        if (
-          previous &&
-          requirementList.some(
-            (item) => String(getRequirementId(item)) === String(previous)
-          )
-        ) {
-          return previous;
-        }
+        const exists = requirementList.some(
+          (item) =>
+            String(getRequirementId(item)) === String(previous)
+        );
 
-        return requirementList.length > 0
+        if (exists) return previous;
+
+        return requirementList.length
           ? String(getRequirementId(requirementList[0]))
           : "";
       });
 
-    } catch (err) {
-      setError(err.message || "Unable to load RTM data.");
+      setMappingRequirementId((previous) => {
+        const exists = requirementList.some(
+          (item) =>
+            String(getRequirementId(item)) === String(previous)
+        );
+
+        if (exists) return previous;
+
+        return requirementList.length
+          ? String(getRequirementId(requirementList[0]))
+          : "";
+      });
+
+    } catch (error) {
+      setPageError(error.message || "Unable to load RTM data.");
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadRTMData();
-  }, [loadRTMData]);
-
-  // Load acceptance criteria for selected requirement
-  const loadAcceptanceCriteria = useCallback(async (requirementId) => {
-    if (!requirementId) {
+  // Load Acceptance Criteria for the main AC section
+  const loadAcceptanceCriteria = useCallback(async () => {
+    if (!selectedRequirementId) {
       setAcceptanceCriteria([]);
       return;
     }
 
-    setACLoading(true);
-    setACMessage("");
-
     try {
       const response = await fetch(
-        `${API_URL}/api/rtm/acceptance-criteria/${requirementId}`
+        `${API_URL}/api/rtm/acceptance-criteria/${selectedRequirementId}`
       );
 
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json();
 
       if (!response.ok) {
         throw new Error(
@@ -158,25 +207,81 @@ function RequirementTraceability() {
       }
 
       setAcceptanceCriteria(
-        Array.isArray(data)
-          ? data
-          : data.acceptance_criteria || []
+        getArray(data, ["acceptance_criteria", "items"])
+      );
+    } catch (error) {
+      setCriterionMessage(error.message);
+      setAcceptanceCriteria([]);
+    }
+  }, [selectedRequirementId]);
+
+  // Load all existing mappings
+  const loadMappings = useCallback(async () => {
+    try {
+      const response = await fetch(
+        `${API_URL}/api/rtm/mappings`
       );
 
-    } catch (err) {
-      setACMessage(err.message);
-      setAcceptanceCriteria([]);
-    } finally {
-      setACLoading(false);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(data, "Unable to load mappings.")
+        );
+      }
+
+      setMappings(data.mappings || []);
+    } catch (error) {
+      setMappingMessage(error.message);
     }
   }, []);
 
-  // Load criteria whenever selected requirement changes
-  useEffect(() => {
-    loadAcceptanceCriteria(selectedRequirementId);
-  }, [selectedRequirementId, loadAcceptanceCriteria]);
+  // Load Acceptance Criteria for the mapping section
+  const loadMappingAcceptanceCriteria = useCallback(async () => {
+    if (!mappingRequirementId) {
+      setMappingAcceptanceCriteria([]);
+      return;
+    }
 
-  // Requirement form change
+    try {
+      const response = await fetch(
+        `${API_URL}/api/rtm/acceptance-criteria/${mappingRequirementId}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(data, "Unable to load mapping acceptance criteria.")
+        );
+      }
+
+      setMappingAcceptanceCriteria(
+        getArray(data, ["acceptance_criteria", "items"])
+      );
+
+      setMappingAcceptanceCriteriaId("");
+    } catch (error) {
+      setMappingAcceptanceCriteria([]);
+      setMappingMessage(error.message);
+    }
+  }, [mappingRequirementId]);
+
+  // Initial loading
+  useEffect(() => {
+    loadRTMData();
+    loadMappings();
+  }, [loadRTMData, loadMappings]);
+
+  useEffect(() => {
+    loadAcceptanceCriteria();
+  }, [loadAcceptanceCriteria]);
+
+  useEffect(() => {
+    loadMappingAcceptanceCriteria();
+  }, [loadMappingAcceptanceCriteria]);
+
+  // Requirement handlers
   const handleRequirementChange = (e) => {
     const { name, value } = e.target;
 
@@ -186,12 +291,11 @@ function RequirementTraceability() {
     }));
   };
 
-  // Create requirement
   const handleAddRequirement = async (e) => {
     e.preventDefault();
 
     setSavingRequirement(true);
-    setFormMessage("");
+    setRequirementMessage("");
 
     try {
       const payload = {
@@ -207,13 +311,16 @@ function RequirementTraceability() {
         throw new Error("Requirement ID and title are required.");
       }
 
-      const response = await fetch(`${API_URL}/api/rtm/requirements`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const response = await fetch(
+        `${API_URL}/api/rtm/requirements`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(payload)
+        }
+      );
 
       const data = await response.json().catch(() => ({}));
 
@@ -224,57 +331,38 @@ function RequirementTraceability() {
       }
 
       setRequirementForm(INITIAL_REQUIREMENT_FORM);
-      setFormMessage("Requirement created successfully.");
       setShowRequirementForm(false);
+      setRequirementMessage("Requirement created successfully.");
 
       await loadRTMData();
-
-    } catch (err) {
-      setFormMessage(err.message);
+    } catch (error) {
+      setRequirementMessage(error.message);
     } finally {
       setSavingRequirement(false);
     }
   };
 
-  // Cancel requirement form
-  const handleCancelRequirement = () => {
-    setShowRequirementForm(false);
-    setRequirementForm(INITIAL_REQUIREMENT_FORM);
-    setFormMessage("");
-  };
-
-  // Acceptance criteria form change
-  const handleACChange = (e) => {
-    const { name, value } = e.target;
-
-    setACForm((previous) => ({
-      ...previous,
-      [name]: value
-    }));
-  };
-
-  // Create acceptance criteria
+  // Acceptance Criteria handlers
   const handleAddAcceptanceCriteria = async (e) => {
     e.preventDefault();
 
-    if (!selectedRequirementId) {
-      setACMessage("Please select a requirement.");
-      return;
-    }
-
-    setSavingAC(true);
-    setACMessage("");
+    setSavingCriterion(true);
+    setCriterionMessage("");
 
     try {
+      if (!selectedRequirementId) {
+        throw new Error("Please select a requirement.");
+      }
+
+      if (!criterionKey.trim() || !criterionDescription.trim()) {
+        throw new Error("Criterion ID and description are required.");
+      }
+
       const payload = {
         requirement_id: Number(selectedRequirementId),
-        criterion_key: acForm.criterion_key.trim(),
-        description: acForm.description.trim()
+        criterion_key: criterionKey.trim(),
+        description: criterionDescription.trim()
       };
-
-      if (!payload.criterion_key || !payload.description) {
-        throw new Error("AC ID and description are required.");
-      }
 
       const response = await fetch(
         `${API_URL}/api/rtm/acceptance-criteria`,
@@ -295,48 +383,162 @@ function RequirementTraceability() {
         );
       }
 
-      setACForm(INITIAL_AC_FORM);
-      setShowACForm(false);
-      setACMessage("Acceptance criteria added successfully.");
+      setCriterionKey("");
+      setCriterionDescription("");
+      setCriterionMessage("Acceptance criteria created successfully.");
 
-      await loadAcceptanceCriteria(selectedRequirementId);
+      await loadAcceptanceCriteria();
       await loadRTMData();
-
-    } catch (err) {
-      setACMessage(err.message);
+    } catch (error) {
+      setCriterionMessage(error.message);
     } finally {
-      setSavingAC(false);
+      setSavingCriterion(false);
     }
   };
 
-  // Cancel acceptance criteria form
-  const handleCancelAC = () => {
-    setShowACForm(false);
-    setACForm(INITIAL_AC_FORM);
-    setACMessage("");
+  // Test Case handlers
+  const handleTestCaseChange = (e) => {
+    const { name, value } = e.target;
+
+    setTestCaseForm((previous) => ({
+      ...previous,
+      [name]: value
+    }));
   };
 
-  // Format status text
-  const formatStatus = (status) => {
-    if (!status) return "Unknown";
+  const handleAddTestCase = async (e) => {
+    e.preventDefault();
 
-    return status
-      .replaceAll("_", " ")
-      .replace(/\b\w/g, (letter) => letter.toUpperCase());
+    setSavingTestCase(true);
+    setTestCaseMessage("");
+
+    try {
+      const payload = {
+        project: PROJECT,
+        test_case_key: testCaseForm.test_case_key.trim(),
+        title: testCaseForm.title.trim(),
+        scenario_type: testCaseForm.scenario_type,
+        steps: testCaseForm.steps.trim() || null,
+        expected_result: testCaseForm.expected_result.trim() || null
+      };
+
+      if (!payload.test_case_key || !payload.title) {
+        throw new Error("Test Case ID and title are required.");
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/rtm/test-cases`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(payload)
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(data, "Unable to create test case.")
+        );
+      }
+
+      setTestCaseForm(INITIAL_TEST_CASE_FORM);
+      setShowTestCaseForm(false);
+      setTestCaseMessage("Test case created successfully.");
+
+      await loadRTMData();
+    } catch (error) {
+      setTestCaseMessage(error.message);
+    } finally {
+      setSavingTestCase(false);
+    }
   };
 
-  const selectedRequirement = requirements.find(
-    (item) =>
-      String(getRequirementId(item)) === String(selectedRequirementId)
-  );
+  // Create Requirement-Test Case Mapping
+  const handleAddMapping = async (e) => {
+    e.preventDefault();
 
-  if (loading && !coverage) {
-    return (
-      <section className="rtm-section">
-        <p>Loading Requirement Traceability Matrix...</p>
-      </section>
-    );
-  }
+    setSavingMapping(true);
+    setMappingMessage("");
+
+    try {
+      if (!mappingRequirementId || !mappingTestCaseId) {
+        throw new Error("Please select a requirement and test case.");
+      }
+
+      const payload = {
+        requirement_id: Number(mappingRequirementId),
+        acceptance_criteria_id: mappingAcceptanceCriteriaId
+          ? Number(mappingAcceptanceCriteriaId)
+          : null,
+        test_case_id: Number(mappingTestCaseId)
+      };
+
+      const response = await fetch(
+        `${API_URL}/api/rtm/mappings`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(payload)
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(data, "Unable to create mapping.")
+        );
+      }
+
+      setMappingAcceptanceCriteriaId("");
+      setMappingTestCaseId("");
+      setMappingMessage("Test case mapped successfully.");
+
+      await Promise.all([
+        loadMappings(),
+        loadRTMData()
+      ]);
+
+    } catch (error) {
+      setMappingMessage(error.message);
+    } finally {
+      setSavingMapping(false);
+    }
+  };
+
+  const summary = coverage?.summary || {};
+  const testCaseSummary = coverage?.test_case_summary || {};
+
+  const coverageRequirements = Array.isArray(coverage?.requirements)
+    ? coverage.requirements
+    : [];
+
+  const getStatusLabel = (status) => {
+    if (status === "fully_covered") return "Fully Covered";
+    if (status === "partially_covered") return "Partially Covered";
+    if (status === "uncovered") return "Uncovered";
+
+    return status || "Not Available";
+  };
+
+  const getScenarioLabel = (scenario) => {
+    const labels = {
+      positive: "Positive",
+      negative: "Negative",
+      boundary: "Boundary",
+      api: "API",
+      integration: "Integration",
+      other: "Other"
+    };
+
+    return labels[scenario] || scenario || "Other";
+  };
 
   return (
     <section className="rtm-section">
@@ -346,14 +548,20 @@ function RequirementTraceability() {
         <div>
           <h2>Requirement Traceability Matrix</h2>
           <p>
-            Manage requirements, acceptance criteria, test cases and coverage.
+            Manage requirements, acceptance criteria, test cases and
+            requirement coverage.
           </p>
+          <small>Project: {PROJECT}</small>
         </div>
 
         <div className="rtm-header-actions">
           <button
             type="button"
-            onClick={loadRTMData}
+            className="rtm-secondary-btn"
+            onClick={() => {
+              loadRTMData();
+              loadMappings();
+            }}
             disabled={loading}
           >
             {loading ? "Refreshing..." : "Refresh RTM"}
@@ -361,193 +569,133 @@ function RequirementTraceability() {
 
           <button
             type="button"
+            className="rtm-primary-btn"
             onClick={() => {
               setShowRequirementForm((previous) => !previous);
-              setFormMessage("");
+              setRequirementMessage("");
             }}
           >
-            + Add Requirement
+            {showRequirementForm ? "Close Form" : "+ Add Requirement"}
           </button>
         </div>
       </div>
 
-      {/* Dashboard error */}
-      {error && (
-        <div className="rtm-error">
-          {error}
-          <button type="button" onClick={loadRTMData}>
-            Retry
-          </button>
-        </div>
+      {pageError && (
+        <div className="rtm-error">{pageError}</div>
       )}
+
+      {/* Coverage Summary */}
+      <div className="rtm-summary-grid">
+        <div className="rtm-summary-card">
+          <span>Total Requirements</span>
+          <strong>{summary.total_requirements ?? 0}</strong>
+        </div>
+
+        <div className="rtm-summary-card">
+          <span>Fully Covered</span>
+          <strong>{summary.fully_covered ?? 0}</strong>
+        </div>
+
+        <div className="rtm-summary-card">
+          <span>Partially Covered</span>
+          <strong>{summary.partially_covered ?? 0}</strong>
+        </div>
+
+        <div className="rtm-summary-card">
+          <span>Uncovered</span>
+          <strong>{summary.uncovered ?? 0}</strong>
+        </div>
+
+        <div className="rtm-summary-card">
+          <span>Requirement Coverage</span>
+          <strong>{summary.coverage_percentage ?? 0}%</strong>
+        </div>
+      </div>
+
+      <p className="rtm-coverage-note">
+        Coverage formula: Fully covered requirements / Total requirements ×
+        100. Partially covered requirements are not counted as fully covered.
+      </p>
 
       {/* Add Requirement */}
       {showRequirementForm && (
         <div className="rtm-card">
-          <h3>Add New Requirement</h3>
+          <h3>Add Requirement</h3>
 
-          <form onSubmit={handleAddRequirement}>
-            <div className="rtm-form-grid">
-              <input
-                type="text"
-                name="requirement_key"
-                placeholder="Requirement ID (e.g. REQ-003)"
-                value={requirementForm.requirement_key}
-                onChange={handleRequirementChange}
-                required
-                maxLength={100}
-              />
-
-              <input
-                type="text"
-                name="title"
-                placeholder="Requirement Title"
-                value={requirementForm.title}
-                onChange={handleRequirementChange}
-                required
-                maxLength={255}
-              />
-
-              <select
-                name="requirement_type"
-                value={requirementForm.requirement_type}
-                onChange={handleRequirementChange}
-              >
-                <option value="epic">Epic</option>
-                <option value="feature">Feature</option>
-                <option value="user_story">User Story</option>
-                <option value="pbi">PBI</option>
-                <option value="brd">BRD</option>
-                <option value="frd">FRD</option>
-                <option value="other">Other</option>
-              </select>
-
-              <select
-                name="priority"
-                value={requirementForm.priority}
-                onChange={handleRequirementChange}
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="critical">Critical</option>
-              </select>
-            </div>
-
-            <textarea
-              name="description"
-              placeholder="Requirement Description"
-              value={requirementForm.description}
+          <form
+            className="rtm-form-grid"
+            onSubmit={handleAddRequirement}
+          >
+            <input
+              name="requirement_key"
+              placeholder="Requirement ID (e.g. REQ-003)"
+              value={requirementForm.requirement_key}
               onChange={handleRequirementChange}
-              rows={4}
+              required
             />
 
-            {formMessage && (
-              <p className="rtm-form-message">{formMessage}</p>
-            )}
+            <input
+              name="title"
+              placeholder="Requirement title"
+              value={requirementForm.title}
+              onChange={handleRequirementChange}
+              required
+            />
 
-            <div className="rtm-form-actions">
-              <button type="submit" disabled={savingRequirement}>
-                {savingRequirement ? "Saving..." : "Save Requirement"}
-              </button>
+            <select
+              name="requirement_type"
+              value={requirementForm.requirement_type}
+              onChange={handleRequirementChange}
+            >
+              <option value="epic">Epic</option>
+              <option value="feature">Feature</option>
+              <option value="user_story">User Story</option>
+              <option value="pbi">PBI</option>
+              <option value="brd">BRD</option>
+              <option value="frd">FRD</option>
+              <option value="other">Other</option>
+            </select>
 
+            <select
+              name="priority"
+              value={requirementForm.priority}
+              onChange={handleRequirementChange}
+            >
+              <option value="low">Low Priority</option>
+              <option value="medium">Medium Priority</option>
+              <option value="high">High Priority</option>
+              <option value="critical">Critical Priority</option>
+            </select>
+
+            <textarea
+              className="rtm-full-width"
+              name="description"
+              placeholder="Requirement description"
+              rows="3"
+              value={requirementForm.description}
+              onChange={handleRequirementChange}
+            />
+
+            <div className="rtm-full-width rtm-form-actions">
               <button
-                type="button"
-                className="rtm-cancel-button"
-                onClick={handleCancelRequirement}
+                type="submit"
+                className="rtm-primary-btn"
                 disabled={savingRequirement}
               >
-                Cancel
+                {savingRequirement ? "Saving..." : "Save Requirement"}
               </button>
             </div>
           </form>
+
+          {requirementMessage && (
+            <p className="rtm-message">{requirementMessage}</p>
+          )}
         </div>
       )}
 
-      {/* Coverage Summary */}
-      {coverage && (
-        <>
-          <div className="rtm-summary-grid">
-            <div className="rtm-summary-card">
-              <span>Total Requirements</span>
-              <strong>{coverage.summary?.total_requirements ?? 0}</strong>
-            </div>
-
-            <div className="rtm-summary-card">
-              <span>Fully Covered</span>
-              <strong>{coverage.summary?.fully_covered ?? 0}</strong>
-            </div>
-
-            <div className="rtm-summary-card">
-              <span>Partially Covered</span>
-              <strong>{coverage.summary?.partially_covered ?? 0}</strong>
-            </div>
-
-            <div className="rtm-summary-card">
-              <span>Uncovered</span>
-              <strong>{coverage.summary?.uncovered ?? 0}</strong>
-            </div>
-
-            <div className="rtm-summary-card">
-              <span>Coverage</span>
-              <strong>
-                {coverage.summary?.coverage_percentage ?? 0}%
-              </strong>
-            </div>
-          </div>
-
-          {/* Requirement Coverage */}
-          <div className="rtm-card">
-            <h3>Requirement Coverage</h3>
-
-            <div className="rtm-table-wrapper">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Requirement ID</th>
-                    <th>Title</th>
-                    <th>Priority</th>
-                    <th>Acceptance Criteria</th>
-                    <th>Coverage Status</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {coverage.requirements?.length > 0 ? (
-                    coverage.requirements.map((item) => (
-                      <tr key={item.requirement_id}>
-                        <td>{item.requirement_key}</td>
-                        <td>{item.title}</td>
-                        <td>{formatStatus(item.priority)}</td>
-                        <td>
-                          {item.covered_acceptance_criteria}/
-                          {item.total_acceptance_criteria}
-                        </td>
-                        <td>
-                          <span
-                            className={`rtm-status rtm-status-${item.coverage_status}`}
-                          >
-                            {formatStatus(item.coverage_status)}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan="5">No requirements found.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* Requirements List */}
+      {/* Requirements Table */}
       <div className="rtm-card">
-        <h3>Requirements ({requirements.length})</h3>
-        <p>Requirements currently registered in this project.</p>
+        <h3>Requirements</h3>
 
         <div className="rtm-table-wrapper">
           <table>
@@ -557,22 +705,45 @@ function RequirementTraceability() {
                 <th>Title</th>
                 <th>Type</th>
                 <th>Priority</th>
+                <th>Acceptance Criteria</th>
+                <th>Coverage Status</th>
               </tr>
             </thead>
 
             <tbody>
-              {requirements.length > 0 ? (
-                requirements.map((item) => (
-                  <tr key={getRequirementId(item)}>
-                    <td>{item.requirement_key}</td>
-                    <td>{item.title}</td>
-                    <td>{formatStatus(item.requirement_type)}</td>
-                    <td>{formatStatus(item.priority)}</td>
-                  </tr>
-                ))
+              {coverageRequirements.length > 0 ? (
+                coverageRequirements.map((item) => {
+                  const fullRequirement = requirements.find(
+                    (req) =>
+                      String(getRequirementId(req)) ===
+                      String(item.requirement_id)
+                  );
+
+                  return (
+                    <tr key={item.requirement_id}>
+                      <td>{item.requirement_key}</td>
+                      <td>{item.title}</td>
+                      <td>
+                        {fullRequirement?.requirement_type || "—"}
+                      </td>
+                      <td>{item.priority || "—"}</td>
+                      <td>
+                        {item.covered_acceptance_criteria ?? 0}/
+                        {item.total_acceptance_criteria ?? 0}
+                      </td>
+                      <td>
+                        <span
+                          className={`rtm-status rtm-status-${item.coverage_status}`}
+                        >
+                          {getStatusLabel(item.coverage_status)}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
-                  <td colSpan="4">No requirements available.</td>
+                  <td colSpan="6">No requirements found.</td>
                 </tr>
               )}
             </tbody>
@@ -585,40 +756,20 @@ function RequirementTraceability() {
         <div className="rtm-ac-header">
           <div>
             <h3>Acceptance Criteria Management</h3>
-            <p>
-              Add and manage acceptance criteria for each requirement.
-            </p>
+            <p>Select a requirement to manage its acceptance criteria.</p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowACForm((previous) => !previous);
-              setACMessage("");
-            }}
-            disabled={!selectedRequirementId}
-          >
-            + Add Acceptance Criteria
-          </button>
-        </div>
-
-        {/* Requirement Selection */}
-        <div className="rtm-ac-selector">
-          <label htmlFor="rtm-requirement-select">
-            Select Requirement
-          </label>
-
           <select
-            id="rtm-requirement-select"
+            className="rtm-ac-selector"
             value={selectedRequirementId}
             onChange={(e) => {
               setSelectedRequirementId(e.target.value);
-              setShowACForm(false);
-              setACMessage("");
-              setACForm(INITIAL_AC_FORM);
+              setCriterionMessage("");
             }}
           >
-            <option value="">Select a requirement</option>
+            {requirements.length === 0 && (
+              <option value="">No requirements available</option>
+            )}
 
             {requirements.map((item) => (
               <option
@@ -631,112 +782,182 @@ function RequirementTraceability() {
           </select>
         </div>
 
-        {selectedRequirement && (
-          <p className="rtm-selected-requirement">
-            Selected: <strong>{selectedRequirement.requirement_key}</strong>
-            {" - "}
-            {selectedRequirement.title}
-          </p>
-        )}
-
-        {/* Add AC Form */}
-        {showACForm && (
-          <form
-            className="rtm-ac-form"
-            onSubmit={handleAddAcceptanceCriteria}
-          >
-            <h4>Add Acceptance Criteria</h4>
-
-            <div className="rtm-form-grid">
+        {selectedRequirementId && (
+          <>
+            <form
+              className="rtm-ac-form"
+              onSubmit={handleAddAcceptanceCriteria}
+            >
               <input
-                type="text"
-                name="criterion_key"
-                placeholder="AC ID (e.g. AC-003)"
-                value={acForm.criterion_key}
-                onChange={handleACChange}
+                placeholder="Criterion ID (e.g. AC-003)"
+                value={criterionKey}
+                onChange={(e) => setCriterionKey(e.target.value)}
                 required
-                maxLength={100}
               />
 
               <textarea
-                name="description"
-                placeholder="Acceptance Criteria Description"
-                value={acForm.description}
-                onChange={handleACChange}
+                placeholder="Acceptance criteria description"
+                rows="2"
+                value={criterionDescription}
+                onChange={(e) => setCriterionDescription(e.target.value)}
                 required
-                rows={3}
               />
-            </div>
-
-            {acMessage && (
-              <p className="rtm-form-message">{acMessage}</p>
-            )}
-
-            <div className="rtm-form-actions">
-              <button type="submit" disabled={savingAC}>
-                {savingAC ? "Saving..." : "Save Acceptance Criteria"}
-              </button>
 
               <button
-                type="button"
-                className="rtm-cancel-button"
-                onClick={handleCancelAC}
-                disabled={savingAC}
+                type="submit"
+                className="rtm-primary-btn"
+                disabled={savingCriterion}
               >
-                Cancel
+                {savingCriterion ? "Saving..." : "Add Acceptance Criteria"}
+              </button>
+            </form>
+
+            {criterionMessage && (
+              <p className="rtm-message">{criterionMessage}</p>
+            )}
+
+            <div className="rtm-ac-list">
+              <h4>Acceptance Criteria List</h4>
+
+              {acceptanceCriteria.length > 0 ? (
+                <div className="rtm-table-wrapper">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Criterion ID</th>
+                        <th>Description</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {acceptanceCriteria.map((item) => (
+                        <tr
+                          key={item.id ?? item.acceptance_criteria_id}
+                        >
+                          <td>{item.criterion_key}</td>
+                          <td>{item.description}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p>No acceptance criteria found for this requirement.</p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Test Case Management */}
+      <div className="rtm-card">
+        <div className="rtm-ac-header">
+          <div>
+            <h3>Test Case Management</h3>
+            <p>
+              Create and manage positive, negative, boundary, API and
+              integration test cases.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            className="rtm-primary-btn"
+            onClick={() => {
+              setShowTestCaseForm((previous) => !previous);
+              setTestCaseMessage("");
+            }}
+          >
+            {showTestCaseForm ? "Close Form" : "+ Add Test Case"}
+          </button>
+        </div>
+
+        {showTestCaseForm && (
+          <form
+            className="rtm-form-grid rtm-test-case-form"
+            onSubmit={handleAddTestCase}
+          >
+            <input
+              name="test_case_key"
+              placeholder="Test Case ID (e.g. TC-003)"
+              value={testCaseForm.test_case_key}
+              onChange={handleTestCaseChange}
+              required
+            />
+
+            <input
+              name="title"
+              placeholder="Test case title"
+              value={testCaseForm.title}
+              onChange={handleTestCaseChange}
+              required
+            />
+
+            <select
+              name="scenario_type"
+              value={testCaseForm.scenario_type}
+              onChange={handleTestCaseChange}
+            >
+              <option value="positive">Positive</option>
+              <option value="negative">Negative</option>
+              <option value="boundary">Boundary</option>
+              <option value="api">API</option>
+              <option value="integration">Integration</option>
+              <option value="other">Other</option>
+            </select>
+
+            <textarea
+              className="rtm-full-width"
+              name="steps"
+              placeholder="Test steps"
+              rows="3"
+              value={testCaseForm.steps}
+              onChange={handleTestCaseChange}
+            />
+
+            <textarea
+              className="rtm-full-width"
+              name="expected_result"
+              placeholder="Expected result"
+              rows="3"
+              value={testCaseForm.expected_result}
+              onChange={handleTestCaseChange}
+            />
+
+            <div className="rtm-full-width rtm-form-actions">
+              <button
+                type="submit"
+                className="rtm-primary-btn"
+                disabled={savingTestCase}
+              >
+                {savingTestCase ? "Saving..." : "Save Test Case"}
               </button>
             </div>
           </form>
         )}
 
-        {!showACForm && acMessage && (
-          <p className="rtm-form-message">{acMessage}</p>
+        {testCaseMessage && (
+          <p className="rtm-message">{testCaseMessage}</p>
         )}
 
-        {/* AC List */}
-        <div className="rtm-ac-list">
-          <h4>
-            Acceptance Criteria ({acceptanceCriteria.length})
-          </h4>
+        <div className="rtm-test-case-summary">
+          <div>
+            <span>Total Test Cases</span>
+            <strong>
+              {testCaseSummary.total_test_cases ?? testCases.length}
+            </strong>
+          </div>
 
-          {acLoading ? (
-            <p>Loading acceptance criteria...</p>
-          ) : !selectedRequirementId ? (
-            <p>Please select a requirement.</p>
-          ) : acceptanceCriteria.length > 0 ? (
-            <div className="rtm-table-wrapper">
-              <table>
-                <thead>
-                  <tr>
-                    <th>AC ID</th>
-                    <th>Description</th>
-                  </tr>
-                </thead>
+          <div>
+            <span>Mapped Test Cases</span>
+            <strong>{testCaseSummary.mapped_test_cases ?? 0}</strong>
+          </div>
 
-                <tbody>
-                  {acceptanceCriteria.map((item) => (
-                    <tr key={item.id ?? item.acceptance_criteria_id}>
-                      <td>
-                        {item.criterion_key}
-                      </td>
-                      <td>
-                        {item.description}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p>No acceptance criteria added for this requirement yet.</p>
-          )}
+          <div>
+            <span>Unmapped Test Cases</span>
+            <strong>{testCaseSummary.unmapped_test_cases ?? 0}</strong>
+          </div>
         </div>
-      </div>
-
-      {/* Test Cases */}
-      <div className="rtm-card">
-        <h3>Test Cases ({testCases.length})</h3>
-        <p>Test cases currently registered in this project.</p>
 
         <div className="rtm-table-wrapper">
           <table>
@@ -745,25 +966,203 @@ function RequirementTraceability() {
                 <th>Test Case ID</th>
                 <th>Title</th>
                 <th>Scenario Type</th>
+                <th>Steps</th>
+                <th>Expected Result</th>
               </tr>
             </thead>
 
             <tbody>
               {testCases.length > 0 ? (
                 testCases.map((item) => (
-                  <tr key={item.id}>
+                  <tr key={getTestCaseId(item)}>
                     <td>{item.test_case_key}</td>
                     <td>{item.title}</td>
-                    <td>{formatStatus(item.scenario_type)}</td>
+                    <td>
+                      <span className="rtm-scenario-type">
+                        {getScenarioLabel(item.scenario_type)}
+                      </span>
+                    </td>
+                    <td>{item.steps || "—"}</td>
+                    <td>{item.expected_result || "—"}</td>
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan="3">No test cases available.</td>
+                  <td colSpan="5">No test cases found.</td>
                 </tr>
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Requirement-Test Case Mapping */}
+      <div className="rtm-card">
+        <div className="rtm-ac-header">
+          <div>
+            <h3>Requirement–Test Case Mapping</h3>
+            <p>
+              Link test cases to requirements and optionally to
+              acceptance criteria.
+            </p>
+          </div>
+        </div>
+
+        <form
+          className="rtm-form-grid rtm-mapping-form"
+          onSubmit={handleAddMapping}
+        >
+          <div>
+            <label>Requirement</label>
+            <select
+              value={mappingRequirementId}
+              onChange={(e) => {
+                setMappingRequirementId(e.target.value);
+                setMappingAcceptanceCriteriaId("");
+                setMappingMessage("");
+              }}
+              required
+            >
+              <option value="">Select Requirement</option>
+
+              {requirements.map((item) => (
+                <option
+                  key={getRequirementId(item)}
+                  value={getRequirementId(item)}
+                >
+                  {item.requirement_key} - {item.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label>Acceptance Criteria (Optional)</label>
+            <select
+              value={mappingAcceptanceCriteriaId}
+              onChange={(e) =>
+                setMappingAcceptanceCriteriaId(e.target.value)
+              }
+              disabled={!mappingRequirementId}
+            >
+              <option value="">No specific criterion</option>
+
+              {mappingAcceptanceCriteria.map((item) => (
+                <option
+                  key={item.id ?? item.acceptance_criteria_id}
+                  value={item.id ?? item.acceptance_criteria_id}
+                >
+                  {item.criterion_key} - {item.description}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label>Test Case</label>
+            <select
+              value={mappingTestCaseId}
+              onChange={(e) => setMappingTestCaseId(e.target.value)}
+              required
+            >
+              <option value="">Select Test Case</option>
+
+              {testCases.map((item) => (
+                <option
+                  key={getTestCaseId(item)}
+                  value={getTestCaseId(item)}
+                >
+                  {item.test_case_key} - {item.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="rtm-full-width rtm-form-actions">
+            <button
+              type="submit"
+              className="rtm-primary-btn"
+              disabled={
+                savingMapping ||
+                requirements.length === 0 ||
+                testCases.length === 0
+              }
+            >
+              {savingMapping ? "Saving Mapping..." : "Save Mapping"}
+            </button>
+          </div>
+        </form>
+
+        {mappingMessage && (
+          <p className="rtm-message">{mappingMessage}</p>
+        )}
+
+        <div className="rtm-mapping-list">
+          <div className="rtm-ac-header">
+            <div>
+              <h4>Existing Mappings</h4>
+              <p>Total mappings: {mappings.length}</p>
+            </div>
+
+            <button
+              type="button"
+              className="rtm-secondary-btn"
+              onClick={loadMappings}
+            >
+              Refresh Mappings
+            </button>
+          </div>
+
+          <div className="rtm-table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Requirement</th>
+                  <th>Acceptance Criteria</th>
+                  <th>Test Case ID</th>
+                  <th>Test Case Title</th>
+                  <th>Scenario Type</th>
+                  <th>Created At</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {mappings.length > 0 ? (
+                  mappings.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <strong>{item.requirement_key}</strong>
+                        <br />
+                        {item.requirement_title}
+                      </td>
+
+                      <td>
+                        {item.criterion_key || "Not specified"}
+                      </td>
+
+                      <td>{item.test_case_key}</td>
+
+                      <td>{item.test_case_title}</td>
+
+                      <td>
+                        <span className="rtm-scenario-type">
+                          {getScenarioLabel(item.scenario_type)}
+                        </span>
+                      </td>
+
+                      <td>{item.created_at || "—"}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="6">
+                      No mappings found. Create your first mapping above.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 

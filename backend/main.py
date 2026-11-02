@@ -6,6 +6,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from requirement_intelligence import analyze_requirements
+from rtm_gap_analyzer import analyze_rtm_gaps
+
 
 from failure_analyzer import analyze_failure
 from test_data_intelligence import analyze_test_data
@@ -14,6 +16,7 @@ from test_data_generator import (
     generate_test_data,
     validate_test_data
 )
+from test_case_generator import generate_test_cases
 
 
 app = FastAPI(title="Unified QA Intelligence Platform")
@@ -44,6 +47,9 @@ class TestResult(BaseModel):
     failure_category: str | None = None
     error_message: str | None = None
     stack_trace: str | None = None
+
+    # Optional RTM integration
+    rtm_test_case_key: str | None = None
 
 
 class TestRun(BaseModel):
@@ -90,6 +96,11 @@ class RequirementCreateRequest(BaseModel):
         "low", "medium", "high", "critical"
     ] = "medium"
 
+class TestCaseGenerationRequest(BaseModel):
+    requirement_text: str = ""
+    acceptance_criteria: str = ""
+    scenario_types: list[str] | None = None
+    max_test_cases: int = 50
 
 class AcceptanceCriteriaCreateRequest(BaseModel):
     requirement_id: int = Field(gt=0)
@@ -256,6 +267,16 @@ def initialize_database():
                 ALTER TABLE test_results
                 ADD COLUMN stack_trace TEXT
             """)
+        if "rtm_test_case_key" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN rtm_test_case_key TEXT
+            """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_test_results_rtm_key
+            ON test_results(rtm_test_case_key)
+        """)
 
 
 initialize_database()
@@ -284,7 +305,33 @@ def ingest_test_run(run: TestRun):
     try:
         with get_connection() as conn:
 
+             # Validate RTM test case references when provided
+            for test in run.tests:
+
+                if test.rtm_test_case_key:
+                    rtm_test_case = conn.execute("""
+                        SELECT id
+                        FROM rtm_test_cases
+                        WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                        AND LOWER(TRIM(test_case_key)) =
+                            LOWER(TRIM(?))
+                    """, (
+                        run.project.strip(),
+                        test.rtm_test_case_key.strip()
+                    )).fetchone()
+
+                    if not rtm_test_case:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                f"RTM test case "
+                                f"'{test.rtm_test_case_key}' "
+                                f"does not exist in project "
+                                f"'{run.project}'."
+                            )
+                        )
             cursor = conn.execute("""
+            
                 INSERT INTO test_runs (
                     project, run_id, framework, environment,
                     total_tests, total_duration_ms
@@ -305,9 +352,10 @@ def ingest_test_run(run: TestRun):
                 INSERT INTO test_results (
                     run_db_id, test_id, name, status,
                     duration_ms, retry_count, failure_category,
-                    error_message, stack_trace
+                    error_message, stack_trace,
+                    rtm_test_case_key
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
                 (
                     run_db_id,
@@ -318,7 +366,8 @@ def ingest_test_run(run: TestRun):
                     test.retry_count,
                     test.failure_category,
                     test.error_message,
-                    test.stack_trace
+                    test.stack_trace,
+                    test.rtm_test_case_key
                 )
                 for test in run.tests
             ])
@@ -390,7 +439,7 @@ def get_test_runs():
 def get_run_tests(project: str, run_id: str):
 
     with get_connection() as conn:
-
+        
         run = conn.execute("""
             SELECT id FROM test_runs
             WHERE project = ? AND run_id = ?
@@ -403,9 +452,16 @@ def get_run_tests(project: str, run_id: str):
             )
 
         rows = conn.execute("""
-            SELECT test_id, name, status, duration_ms,
-                   retry_count, failure_category,
-                   error_message, stack_trace
+            SELECT
+                test_id,
+                name,
+                status,
+                duration_ms,
+                retry_count,
+                failure_category,
+                error_message,
+                stack_trace,
+                rtm_test_case_key
             FROM test_results
             WHERE run_db_id = ?
             ORDER BY id
@@ -2150,3 +2206,163 @@ def get_rtm_coverage(project: str | None = None):
             dict(row) for row in unmapped_rows
         ]
     }
+
+# =====================================================
+# RTM MODULE - INTELLIGENT GAP ANALYSIS
+# =====================================================
+
+@app.get("/api/rtm/gap-analysis")
+def get_rtm_gap_analysis(project: str | None = None):
+
+    with get_connection() as conn:
+
+        # 1. Fetch requirements
+        requirement_query = """
+            SELECT *
+            FROM requirements
+            WHERE 1 = 1
+        """
+        requirement_params = []
+
+        if project:
+            requirement_query += """
+                AND LOWER(TRIM(project)) = LOWER(TRIM(?))
+            """
+            requirement_params.append(project)
+
+        requirement_query += " ORDER BY id"
+
+        requirements = [
+            dict(row)
+            for row in conn.execute(
+                requirement_query,
+                requirement_params
+            ).fetchall()
+        ]
+
+        # 2. Fetch acceptance criteria
+        criteria_query = """
+            SELECT ac.*
+            FROM acceptance_criteria ac
+            JOIN requirements r
+                ON r.id = ac.requirement_id
+            WHERE 1 = 1
+        """
+        criteria_params = []
+
+        if project:
+            criteria_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            criteria_params.append(project)
+
+        criteria_query += " ORDER BY ac.id"
+
+        acceptance_criteria = [
+            dict(row)
+            for row in conn.execute(
+                criteria_query,
+                criteria_params
+            ).fetchall()
+        ]
+
+        # 3. Fetch test cases
+        test_case_query = """
+            SELECT
+                id,
+                project,
+                test_case_key,
+                title,
+                scenario_type,
+                steps AS description,
+                expected_result
+            FROM rtm_test_cases
+            WHERE 1 = 1
+        """
+        test_case_params = []
+
+        if project:
+            test_case_query += """
+                AND LOWER(TRIM(project)) = LOWER(TRIM(?))
+            """
+            test_case_params.append(project)
+
+        test_case_query += " ORDER BY id"
+
+        test_cases = [
+            dict(row)
+            for row in conn.execute(
+                test_case_query,
+                test_case_params
+            ).fetchall()
+        ]
+
+        # 4. Fetch mappings
+        mapping_query = """
+            SELECT m.*
+            FROM requirement_test_case_map m
+            JOIN requirements r
+                ON r.id = m.requirement_id
+            WHERE 1 = 1
+        """
+        mapping_params = []
+
+        if project:
+            mapping_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            mapping_params.append(project)
+
+        mapping_query += " ORDER BY m.id"
+
+        mappings = [
+            dict(row)
+            for row in conn.execute(
+                mapping_query,
+                mapping_params
+            ).fetchall()
+        ]
+
+    # 5. Run RTM Gap Analyzer
+    try:
+        result = analyze_rtm_gaps(
+            requirements=requirements,
+            acceptance_criteria=acceptance_criteria,
+            test_cases=test_cases,
+            mappings=mappings
+        )
+
+        return {
+            "project": project or "all_projects",
+            **result
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"RTM gap analysis failed: {str(error)}"
+        )
+@app.post("/api/test-cases/generate")
+def generate_test_cases_api(request: TestCaseGenerationRequest):
+
+    try:
+        result = generate_test_cases(
+            requirement_text=request.requirement_text,
+            acceptance_criteria=request.acceptance_criteria,
+            scenario_types=request.scenario_types,
+            max_test_cases=request.max_test_cases
+        )
+
+        return result
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc)
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Test case generation failed: {str(exc)}"
+        )

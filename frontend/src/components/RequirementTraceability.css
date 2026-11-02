@@ -281,3 +281,170 @@
   color: #6b7280;
   font-size: 14px;
 }
+
+.rtm-coverage-note {
+  margin: 10px 0 20px;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.rtm-message {
+  margin: 12px 0;
+  color: #2563eb;
+  font-size: 13px;
+}
+
+.rtm-full-width {
+  grid-column: 1 / -1;
+}
+
+.rtm-form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rtm-primary-btn,
+.rtm-secondary-btn {
+  padding: 10px 16px;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.rtm-primary-btn {
+  background: #2563eb;
+  color: white;
+}
+
+.rtm-secondary-btn {
+  background: #e5e7eb;
+  color: #1f2937;
+}
+
+.rtm-primary-btn:disabled,
+.rtm-secondary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.rtm-status,
+.rtm-scenario-type {
+  display: inline-block;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rtm-status-fully_covered {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.rtm-status-partially_covered {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.rtm-status-uncovered {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.rtm-scenario-type {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.rtm-test-case-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+
+.rtm-test-case-summary > div {
+  padding: 14px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rtm-test-case-summary span {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.rtm-test-case-summary strong {
+  color: #111827;
+  font-size: 22px;
+}
+
+.rtm-test-case-form {
+  margin: 18px 0;
+}
+
+@media (max-width: 700px) {
+  .rtm-test-case-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .rtm-ac-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.rtm-mapping-form {
+  margin-top: 20px;
+}
+
+.rtm-mapping-form > div:not(.rtm-full-width) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rtm-mapping-form label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.rtm-mapping-form select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.rtm-mapping-list {
+  margin-top: 25px;
+}
+
+.rtm-mapping-list .rtm-ac-header {
+  margin-bottom: 15px;
+}
+
+.rtm-mapping-list h4 {
+  margin: 0 0 5px;
+}
+
+.rtm-mapping-list p {
+  margin: 0;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+@media (max-width: 700px) {
+  .rtm-mapping-form {
+    grid-template-columns: 1fr;
+  }
+}

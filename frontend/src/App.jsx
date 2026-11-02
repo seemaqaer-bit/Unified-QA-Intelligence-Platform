@@ -12,6 +12,63 @@ import RequirementTraceability from "./components/RequirementTraceability";
 
 const API_URL = "http://127.0.0.1:8000";
 
+const NAVIGATION = [
+  {
+    id: "dashboard",
+    title: "Dashboard",
+    items: [
+      { id: "overview", title: "Overview" }
+    ]
+  },
+  {
+    id: "test-management",
+    title: "Test Management",
+    items: [
+      { id: "requirement-traceability", title: "Requirement Traceability" }
+    ]
+  },
+  {
+    id: "test-data",
+    title: "Test Data",
+    items: [
+      { id: "test-data-intelligence", title: "Test Data Intelligence" },
+      { id: "test-data-generator", title: "Test Data Generator" }
+    ]
+  },
+  {
+    id: "execution",
+    title: "Execution",
+    items: [
+      { id: "recent-runs", title: "Recent Test Runs" },
+      { id: "test-details", title: "Test Details" }
+    ]
+  },
+  {
+    id: "failure-intelligence",
+    title: "Failure Intelligence",
+    items: [
+      { id: "duplicate-detection", title: "Duplicate Detection" },
+      { id: "failure-analytics", title: "Failure Analytics" }
+    ]
+  },
+  {
+    id: "flaky-intelligence",
+    title: "Flaky Test Intelligence",
+    items: [
+      { id: "flaky-tests", title: "Flaky Tests" },
+      { id: "flaky-trends", title: "Flaky Test Trends" }
+    ]
+  },
+  {
+    id: "root-cause",
+    title: "Root Cause Intelligence",
+    items: [
+      { id: "root-cause-correlation", title: "Root Cause Correlation" },
+      { id: "root-cause-analysis", title: "Root Cause Analysis" }
+    ]
+  }
+];
+
 function cleanErrorText(value) {
   if (!value) return "";
   return String(value).replace(/\u001b\[[0-9;]*m/g, "");
@@ -355,6 +412,28 @@ const [flakyFrameworkFilter, setFlakyFrameworkFilter] = useState(() => {
   return localStorage.getItem("qa_flaky_framework_filter") || "all";
 });
 
+// Dashboard refresh timestamp
+const [lastUpdated, setLastUpdated] = useState(null);
+
+// Sidebar Navigation
+const [activeMenu, setActiveMenu] = useState("dashboard");
+const [activeSubMenu, setActiveSubMenu] = useState("overview");
+const [expandedMenu, setExpandedMenu] = useState("dashboard");
+const handleMenuClick = (menu) => {
+  setActiveMenu(menu.id);
+
+  setExpandedMenu((current) =>
+    current === menu.id ? null : menu.id
+  );
+};
+
+const handleSubMenuClick = (menuId, itemId) => {
+  setActiveMenu(menuId);
+  setActiveSubMenu(itemId);
+  setExpandedMenu(menuId);
+};
+
+
 // Persist flaky filters
 useEffect(() => {
   localStorage.setItem(
@@ -371,10 +450,12 @@ useEffect(() => {
 }, [flakyFrameworkFilter]);
 
   // Load dashboard
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError("");
+  const loadDashboard = useCallback(async (showLoading = true) => {
+    if (showLoading) {
+          setLoading(true);
+        }
 
+        setError("");
     try {
       const [runsResponse, summaryResponse] = await Promise.all([
         fetch(`${API_URL}/api/test-runs`),
@@ -398,14 +479,18 @@ useEffect(() => {
         throw new Error("Unable to load dashboard summary.");
       }
 
-      const summaryData = await summaryResponse.json();
+     const summaryData = await summaryResponse.json();
+
       setSummary(summaryData);
+      setLastUpdated(new Date());
     } catch (err) {
       setError(err.message || "Unable to connect to backend.");
     } finally {
-      setLoading(false);
-    }
-  }, []);
+  if (showLoading) {
+          setLoading(false);
+        }
+      }
+        }, []);
 
   // Load duplicate and incomplete failures
   const loadFailureDetection = useCallback(async () => {
@@ -662,6 +747,17 @@ const loadCorrelationData = useCallback(async () => {
     loadRootCauseIntelligence,
     loadCorrelationData
   ]);
+  
+  // Automatic dashboard refresh every 10 seconds
+    useEffect(() => {
+    const intervalId = setInterval(() => {
+        loadDashboard(false);
+      }, 10000);
+
+      return () => {
+        clearInterval(intervalId);
+      };
+    }, [loadDashboard]);
 
   // Refresh all dashboard data
   const refreshDashboard = () => {
@@ -856,15 +952,33 @@ const loadCorrelationData = useCallback(async () => {
     fetchRunAnalysis
   ]);
 
-  // Filter runs by framework
-  const filteredRuns = useMemo(() => {
-    return runs.filter((run) => {
-      return (
-        frameworkFilter === "all" ||
-        getFramework(run) === frameworkFilter
-      );
-    });
-  }, [runs, frameworkFilter]);
+  
+// Filter runs by framework and test status
+const filteredRuns = useMemo(() => {
+  return runs.filter((run) => {
+    // Framework filter
+    const matchesFramework =
+      frameworkFilter === "all" ||
+      getFramework(run) === frameworkFilter;
+
+    // Status filter: check whether the run contains that status
+    const statusCounts = {
+      passed: Number(run.passed ?? run.passed_tests ?? 0),
+      failed: Number(run.failed ?? run.failed_tests ?? 0),
+      skipped: Number(run.skipped ?? run.skipped_tests ?? 0),
+      flaky: Number(run.flaky ?? run.flaky_tests ?? 0),
+      timed_out: Number(run.timed_out ?? run.timed_out_tests ?? 0),
+      error: Number(run.error ?? run.error_tests ?? 0),
+    };
+
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusCounts[statusFilter] ?? 0) > 0;
+
+    return matchesFramework && matchesStatus;
+      });
+}, [runs, frameworkFilter, statusFilter]);
+
 
   // Filter tests by status
   const filteredTestDetails = useMemo(() => {
@@ -1018,12 +1132,17 @@ const loadCorrelationData = useCallback(async () => {
     <div className="app">
 
       {/* Header */}
+
       <header className="dashboard-header">
         <div>
           <h1>Unified QA Intelligence Platform</h1>
-          <p>
-            Centralized Test Execution and Failure Analysis Dashboard
-          </p>
+         <p className="last-updated">
+            Last Updated:{" "}
+            {lastUpdated
+              ? lastUpdated.toLocaleTimeString()
+              : "Waiting for first refresh..."}
+            {" | "}Auto Refresh: 10 seconds
+        </p>
         </div>
 
         <button
@@ -1051,34 +1170,88 @@ const loadCorrelationData = useCallback(async () => {
         <div className="error-message">{error}</div>
       )}
 
-      {loading ? (
-        <p>Loading dashboard...</p>
-           ) : (
-        <>
+     {loading ? (
+  <p>Loading dashboard...</p>
+) : (
+  <div className="workspace-layout">
 
-          {/* Test Data Intelligence */}
-          <TestDataIntelligence />
+    {/* LEFT SIDEBAR */}
+    <aside className="sidebar">
 
-          {/* Test Data Generator */}
-          <TestDataGenerator />
-          
-          {/* Requirement Traceability Matrix */}
-          <RequirementTraceability />
+      <div className="sidebar-title">
+        QA Modules
+      </div>
 
-          {/* Test Data Intelligence */}
-          <TestDataIntelligence />
+      {NAVIGATION.map((menu) => (
+        <div className="sidebar-group" key={menu.id}>
 
-          {/* Test Data Generator */}
-          <TestDataGenerator />
+          <button
+            type="button"
+            className={`sidebar-menu-button ${
+              activeMenu === menu.id ? "active" : ""
+            }`}
+            onClick={() => handleMenuClick(menu)}
+          >
+            <span>{menu.title}</span>
 
-          {/* Requirement Traceability Matrix */}
-          <RequirementTraceability />
+            <span>
+              {expandedMenu === menu.id ? "−" : "+"}
+            </span>
+          </button>
+
+          {expandedMenu === menu.id && (
+            <div className="sidebar-submenu">
+
+              {menu.items.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={
+                    activeSubMenu === item.id ? "active" : ""
+                  }
+                  onClick={() =>
+                    handleSubMenuClick(menu.id, item.id)
+                  }
+                >
+                  {item.title}
+                </button>
+              ))}
+
+            </div>
+          )}
+
+        </div>
+      ))}
+
+    </aside>
+
+    {/* MAIN CONTENT */}
+    <main className="main-content">
+
+      <h2 className="content-heading">
+        {NAVIGATION
+          .flatMap((menu) => menu.items)
+          .find((item) => item.id === activeSubMenu)?.title
+          || "Dashboard"}
+      </h2>
+
+         <div hidden={activeSubMenu !== "test-data-intelligence"}>
+            <TestDataIntelligence />
+          </div>
+
+          <div hidden={activeSubMenu !== "test-data-generator"}>
+            <TestDataGenerator />
+          </div>
+
+          <div hidden={activeSubMenu !== "requirement-traceability"}>
+            <RequirementTraceability />
+          </div>
 
           {/* Summary Cards */}
-          <section className="summary-grid"></section>
-
-          {/* Summary Cards */}
-          <section className="summary-grid">
+          <section
+              className="summary-grid"
+              hidden={activeSubMenu !== "overview"}
+          >
           
             <div className="summary-card">
               <h3>Total Runs</h3>
@@ -1112,7 +1285,10 @@ const loadCorrelationData = useCallback(async () => {
           </section>
 
           {/* Failure Detection */}
-          <section className="failure-detection-section">
+          <section
+              className="failure-detection-section"
+              hidden={activeSubMenu !== "duplicate-detection"}
+            >
 
             <h2>Duplicate Failure Detection</h2>
 
@@ -1218,7 +1394,7 @@ const loadCorrelationData = useCallback(async () => {
           </section>
 
           {/* Failure Analytics */}
-          <section className="analytics-section">
+          <section className="analytics-section" hidden={activeSubMenu !== "failure-analytics"}>
 
             <h2>Failure Analytics & Trends</h2>
 
@@ -1390,7 +1566,7 @@ const loadCorrelationData = useCallback(async () => {
                 </div>
 
                 {/* Retry Candidates */}
-                <div className="analytics-card">
+                <div className="analytics-card"  hidden={activeSubMenu !== "failure-analytics"}>
                   <h3>
                     Retry Candidates (
                     {analytics.retry_candidates_count || 0})
@@ -1438,7 +1614,7 @@ const loadCorrelationData = useCallback(async () => {
           </section>
 
           {/* Filters */}
-          <section className="filter-section">
+          <section className="filter-section"  hidden={activeSubMenu !== "recent-runs"}>
 
             <div className="filter-group">
               <label htmlFor="frameworkFilter">
@@ -1483,7 +1659,17 @@ const loadCorrelationData = useCallback(async () => {
           </section>
 
           {/* Flaky Test Filters */}
-          <section className="filter-section flaky-filter-section">
+          <section
+              className="filter-section flaky-filter-section"
+              hidden={
+                ![
+                  "flaky-tests",
+                  "flaky-trends",
+                  "root-cause-correlation",
+                  "root-cause-analysis"
+                ].includes(activeSubMenu)
+              }
+            >
 
             <div className="filter-group">
               <label htmlFor="flakyProjectFilter">
@@ -1532,7 +1718,7 @@ const loadCorrelationData = useCallback(async () => {
           </section>
 
           {/* Flaky Test Intelligence */}
-          <section className="flaky-section">
+         <section className="flaky-section" hidden={activeSubMenu !== "flaky-tests"}>
             <div className="section-heading">
               <div>
                 <h2>Flaky Test Intelligence</h2>
@@ -1692,7 +1878,7 @@ const loadCorrelationData = useCallback(async () => {
           </section>
 
           {/* Flaky Test Trend Analysis */}
-          <section className="flaky-trend-section">
+          <section className="flaky-trend-section" hidden={activeSubMenu !== "flaky-trends"}>
             <div className="section-heading">
               <div>
                 <h2>Flaky Test Trend Analysis</h2>
@@ -1920,7 +2106,7 @@ const loadCorrelationData = useCallback(async () => {
 
             
 {/* Flaky Test Root Cause Correlation */}
-<section className="correlation-section">
+<section className="correlation-section"  hidden={activeSubMenu !== "root-cause-correlation"}>
   <div className="section-header">
     <div>
       <h2>Flaky Test Root Cause</h2>
@@ -2005,7 +2191,7 @@ const loadCorrelationData = useCallback(async () => {
 </section>
 
           {/* Root Cause Intelligence */}
-          <section className="root-cause-section">
+          <section className="root-cause-section" hidden={activeSubMenu !== "root-cause-analysis"}>
             <div className="section-header">
               <div>
                 <h2>Test Failure Root Cause Intelligence</h2>
@@ -2220,7 +2406,7 @@ const loadCorrelationData = useCallback(async () => {
 
 
           {/* Recent Test Runs */}
-          <section className="runs-section">
+          <section className="runs-section" hidden={activeSubMenu !== "recent-runs"}>
 
             <h2>Recent Test Runs</h2>
 
@@ -2293,8 +2479,14 @@ const loadCorrelationData = useCallback(async () => {
           </section>
 
           {/* Test Details */}
-          {selectedRun && (
-            <section className="test-details-section">
+         {activeSubMenu === "test-details" && !selectedRun && (
+              <p>
+                Select a test run from Recent Test Runs to view its details.
+              </p>
+            )}
+
+            {activeSubMenu === "test-details" && selectedRun && (
+              <section className="test-details-section">
 
               <h2>Test Results</h2>
 
@@ -2595,11 +2787,10 @@ const loadCorrelationData = useCallback(async () => {
 
             </section>
           )}
-
-        </>
-      )}
-
-    </div>
+       </main>
+  </div>
+)}
+</div>
   );
 }
 

@@ -1360,3 +1360,135 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+.last-updated {
+  margin-top: 8px !important;
+  color: #64748b;
+  font-size: 12px !important;
+}
+
+/* =====================================
+   SIDEBAR NAVIGATION
+===================================== */
+
+.workspace-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 22px;
+  width: 100%;
+}
+
+.sidebar {
+  width: 245px;
+  min-width: 245px;
+  padding: 18px 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  position: sticky;
+  top: 20px;
+}
+
+.sidebar-title {
+  padding: 8px 12px 18px;
+  color: #172b4d;
+  font-size: 17px;
+  font-weight: 700;
+  border-bottom: 1px solid #e2e8f0;
+  margin-bottom: 12px;
+}
+
+.sidebar-group {
+  margin-bottom: 6px;
+}
+
+.sidebar-menu-button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 11px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-menu-button:hover {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.sidebar-menu-button.active {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.sidebar-submenu {
+  display: grid;
+  gap: 4px;
+  padding: 5px 0 8px 14px;
+}
+
+.sidebar-submenu button {
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-submenu button:hover {
+  background: #f1f5f9;
+  color: #1d4ed8;
+}
+
+.sidebar-submenu button.active {
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 700;
+  border-left: 3px solid #2563eb;
+}
+
+.main-content {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.content-heading {
+  margin: 0 0 20px;
+  color: #172b4d;
+  font-size: 22px;
+}
+
+/* Sidebar responsive design */
+
+@media (max-width: 900px) {
+  .workspace-layout {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    position: static;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .main-content {
+    width: 100%;
+  }
+}
+/* Ensure hidden dashboard modules stay hidden */
+
+[hidden] {
+  display: none !important;
+}
