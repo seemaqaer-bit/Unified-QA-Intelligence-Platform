@@ -1300,19 +1300,23 @@ const resetRunFilters = () => {
       .map((run) => {
         const timestamp = Date.parse(run.created_at ?? "");
         const totalTests = getNumber(run.total_tests, run.total);
+        const resultCount = getNumber(run.result_count, 0);
         const failedTests = getNumber(run.failed, run.failed_tests);
+        
 
         return {
           timestamp,
           totalTests,
+          resultCount,
           failedTests
         };
       })
       .filter(
-        (run) =>
-          Number.isFinite(run.timestamp) &&
-          run.totalTests > 0
-      )
+          (run) =>
+            Number.isFinite(run.timestamp) &&
+            run.totalTests > 0 &&
+            run.resultCount >= run.totalTests
+        )
       .sort((a, b) => a.timestamp - b.timestamp);
 
     const latestRuns = completedRuns.slice(-5);
@@ -1372,27 +1376,29 @@ const resetRunFilters = () => {
     };
   }, [runs]);
     // Dashboard: Failure Trend Drill-down Data
-  const dashboardFailureTrendRuns = useMemo(() => {
-    const completedRuns = runs
-      .filter((run) => {
-        const timestamp = Date.parse(run.created_at ?? "");
-        const totalTests = getNumber(run.total_tests, run.total);
+        const dashboardFailureTrendRuns = useMemo(() => {
+        const completedRuns = runs
+          .filter((run) => {
+            const timestamp = Date.parse(run.created_at ?? "");
+            const totalTests = getNumber(run.total_tests, run.total);
+            const resultCount = getNumber(run.result_count, 0);
 
-        return (
-          Number.isFinite(timestamp) &&
-          totalTests > 0
-        );
-      })
-      .sort(
-        (a, b) =>
-          Date.parse(a.created_at) - Date.parse(b.created_at)
-      );
+            return (
+              Number.isFinite(timestamp) &&
+              totalTests > 0 &&
+              resultCount >= totalTests
+            );
+          })
+          .sort(
+            (a, b) =>
+              Date.parse(a.created_at) - Date.parse(b.created_at)
+          );
 
-    return {
-      previousRuns: completedRuns.slice(-10, -5),
-      latestRuns: completedRuns.slice(-5)
-    };
-  }, [runs]);
+        return {
+          previousRuns: completedRuns.slice(-10, -5),
+          latestRuns: completedRuns.slice(-5)
+        };
+      }, [runs]);
   // Dashboard: Latest 5 Test Runs
     const dashboardRecentRuns = useMemo(() => {
           return [...runs]
@@ -3814,12 +3820,13 @@ const resetRunFilters = () => {
                               test.status
                             );
 
+                            const currentTestId = test.test_id ?? test.id;
+
                             const backendAnalysis = isFailure
                               ? runAnalyses.find(
-                                (item) =>
-                                  String(item.test_id) ===
-                                  String(test.test_id)
-                              )
+                                  (item) =>
+                                    String(item.test_id) === String(currentTestId)
+                                )
                               : null;
 
                             const analysis = isFailure

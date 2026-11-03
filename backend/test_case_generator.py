@@ -63,6 +63,7 @@ def _make_test_case(
         "test_case_id": f"TC-GEN-{number:03d}",
         "requirement_reference": requirement[:200],
         "title": title,
+        "description": requirement,
         "scenario_type": scenario_type,
         "priority": priority,
         "preconditions": preconditions,
@@ -139,21 +140,48 @@ def _generate_for_statement(
         )
     )
 
-    has_authentication = any(
-        word in lower
-        for word in (
-            "login",
-            "sign in",
-            "authentication",
-            "password",
-            "credentials",
+        # Identify password reset separately from login.
+    is_password_reset = bool(
+            re.search(
+                r"\b(?:reset|recover|forgot|forget)\b.{0,40}\bpassword\b"
+                r"|\bpassword\b.{0,40}\b(?:reset|recovery)\b",
+                lower,
+            )
+        )
+
+    # Password alone must not classify a requirement as login.
+    has_authentication = (
+        not is_password_reset
+        and any(
+            word in lower
+            for word in (
+                "login",
+                "sign in",
+                "authentication",
+                "credentials",
+            )
         )
     )
 
-    # Positive scenario.
+        # Positive scenario.
     if not is_negative_statement and not is_mandatory:
 
-        if has_authentication:
+        if is_password_reset:
+            steps = [
+                "Open the password reset feature.",
+                "Enter a registered email address.",
+                "Submit the password reset request.",
+                "Verify that the password reset request is accepted.",
+            ]
+
+            expected = (
+                "The system should accept the registered email address "
+                "and allow the user to reset the password."
+            )
+
+            test_data = "Registered email address."
+
+        elif has_authentication:
             steps = [
                 "Open the login page.",
                 "Enter a registered username.",
@@ -167,9 +195,7 @@ def _generate_for_statement(
                 "and redirected to the appropriate page."
             )
 
-            test_data = (
-                "Registered username and correct password."
-            )
+            test_data = "Registered username and correct password."
 
         else:
             steps = [
@@ -188,8 +214,16 @@ def _generate_for_statement(
 
         add_case(
             "positive",
-            f"Verify successful behavior: {statement[:100]}",
-            "The application is available and the user has the required access.",
+            (
+                "Verify password reset using a registered email address"
+                if is_password_reset
+                else f"Verify successful behavior: {statement[:100]}"
+            ),
+            (
+                "A registered email address is available."
+                if is_password_reset
+                else "The application is available and the user has the required access."
+            ),
             steps,
             test_data,
             expected,
@@ -280,7 +314,11 @@ def _generate_for_statement(
         )
 
     # Generic negative scenario for non-authentication requirements.
-    elif not is_mandatory and not is_negative_statement:
+    elif (
+            not is_mandatory
+            and not is_negative_statement
+            and not is_password_reset
+        ):
 
         add_case(
             "negative",

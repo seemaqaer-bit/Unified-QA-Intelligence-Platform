@@ -177,8 +177,8 @@ def _extract_additional_actions(
     scenario_text: str
 ) -> list[str]:
     """
-    Identify scenario actions not extracted
-    from the original requirement.
+    Identify scenario business actions not present
+    in the original requirement.
     """
 
     try:
@@ -189,7 +189,22 @@ def _extract_additional_actions(
             for action in extract_actions(requirement_text)
         }
 
-        scenario_actions = extract_actions(scenario_text)
+        # Remove procedural test instructions before
+        # checking for additional business actions.
+        procedural_pattern = (
+            r"(?im)(?:^|(?<=[.!?])\s*)"
+            r"(?:open|enter|click|submit|verify|check|select|"
+            r"navigate|launch|visit|fill|type|press)\b"
+            r"[^.!?\n]*[.!?]?"
+        )
+
+        business_text = re.sub(
+            procedural_pattern,
+            " ",
+            scenario_text
+        )
+
+        scenario_actions = extract_actions(business_text)
 
         additional_actions = []
 
@@ -428,10 +443,10 @@ def validate_generated_scenarios(
             "scenario_id": index,
             "scenario": scenario_text,
             **comparison,
+            "status": status,
             "field_results": validation["field_results"],
             "message": message
         })
-
     total = len(results)
 
     supported = sum(

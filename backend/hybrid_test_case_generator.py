@@ -307,27 +307,24 @@ def generate_hybrid_test_cases(
         status = evidence["status"]
 
         test_case = {
-            "test_case_id": f"TC-HYB-{index:03d}",
-            "requirement_reference": source_text[:200],
-            **scenario,
-           "field_results": evidence["field_results"],
-            "matched_terms": evidence["matched_terms"],
-            "unmatched_terms": evidence["unmatched_terms"],
-            "unsupported_numbers": evidence[
-                "unsupported_numbers"
-            ],
-            "additional_actions": evidence[
-                "additional_actions"
-            ],
-            "approval_eligible": status == "supported",
-            "approval_status": (
-                "eligible_for_review"
-                if status == "supported"
-                else "manual_review_required"
-            ),
-            "status": "not_executed",
-            "generation_method": "ollama_hybrid",
-        }
+                "test_case_id": f"TC-HYB-{index:03d}",
+                "requirement_reference": source_text[:200],
+                **scenario,
+                "field_results": evidence["field_results"],
+                "matched_terms": evidence["matched_terms"],
+                "unmatched_terms": evidence["unmatched_terms"],
+                "unsupported_numbers": evidence["unsupported_numbers"],
+                "additional_actions": evidence["additional_actions"],
+                "evidence_status": status,
+                "approval_eligible": status == "supported",
+                "approval_status": (
+                    "eligible_for_review"
+                    if status == "supported"
+                    else "manual_review_required"
+                ),
+                "status": "not_executed",
+                "generation_method": "ollama_hybrid",
+            }
 
         test_cases.append(test_case)
 

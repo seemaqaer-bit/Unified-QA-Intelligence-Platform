@@ -19,6 +19,7 @@ from test_data_generator import (
     validate_test_data
 )
 from test_case_generator import generate_test_cases
+from requirement_evidence_validator import validate_generated_scenarios
 
 
 app = FastAPI(title="Unified QA Intelligence Platform")
@@ -2702,10 +2703,12 @@ def get_rtm_gap_analysis(project: str | None = None):
             status_code=500,
             detail=f"RTM gap analysis failed: {str(error)}"
         )
+
 @app.post("/api/test-cases/generate")
 def generate_test_cases_api(request: TestCaseGenerationRequest):
 
     try:
+        # Step 1: Generate test cases
         result = generate_test_cases(
             requirement_text=request.requirement_text,
             acceptance_criteria=request.acceptance_criteria,
@@ -2713,9 +2716,36 @@ def generate_test_cases_api(request: TestCaseGenerationRequest):
             max_test_cases=request.max_test_cases
         )
 
+        # Step 2: Prepare requirement evidence
+        # Include acceptance criteria when requirement text is empty.
+        validation_requirement = "\n".join(
+            part.strip()
+            for part in (
+                request.requirement_text,
+                request.acceptance_criteria
+            )
+            if part and part.strip()
+        )
+
+        # Step 3: Validate generated test cases
+        validation_result = validate_generated_scenarios(
+            requirement=validation_requirement,
+            scenarios=result.get("test_cases", [])
+        )
+
+        # Step 4: Preserve existing response fields
+        # and add evidence validation results.
+        result["evidence_validation"] = validation_result
+
         return result
 
     except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc)
+        )
+
+    except TypeError as exc:
         raise HTTPException(
             status_code=400,
             detail=str(exc)
@@ -2726,3 +2756,4 @@ def generate_test_cases_api(request: TestCaseGenerationRequest):
             status_code=500,
             detail=f"Test case generation failed: {str(exc)}"
         )
+
