@@ -1,4 +1,4 @@
-import React, {
+﻿import React, {
   useCallback,
   useEffect,
   useMemo,
@@ -140,16 +140,32 @@ function analyzeFailure(test) {
     test.failure_category || ""
   ).toLowerCase();
 
-  const expectedMatch = fullError.match(/Expected:\s*(.+)/i);
-  const receivedMatch = fullError.match(/Received:\s*(.+)/i);
+  
+  const expectedLabelMatch = fullError.match(
+    /\bExpected:\s*([^\r\n]+)/i
+  );
 
-  const expectedValue = expectedMatch
-    ? expectedMatch[1].trim()
-    : "Not available";
+  const receivedLabelMatch = fullError.match(
+    /\bReceived:\s*([^\r\n]+)/i
+  );
 
-  const actualValue = receivedMatch
-    ? receivedMatch[1].trim()
-    : "Not available";
+  // Supports: Expected dashboard heading but received login error
+  const inlineExpectedMatch = fullError.match(
+    /\bExpected\s+(.+?)\s+but\s+(?:received|got)\s+(.+?)(?:[.!]?\s*$)/im
+  );
+
+  const expectedValue = expectedLabelMatch
+    ? expectedLabelMatch[1].trim()
+    : inlineExpectedMatch
+      ? inlineExpectedMatch[1].trim()
+      : "Not available";
+
+  const actualValue = receivedLabelMatch
+    ? receivedLabelMatch[1].trim()
+    : inlineExpectedMatch
+      ? inlineExpectedMatch[2].trim()
+      : "Not available";
+
 
   const locationMatch = fullError.match(
     /at\s+(.+?):(\d+):(\d+)/m
@@ -295,6 +311,7 @@ function analyzeFailure(test) {
   };
 }
 
+
 // Merge backend analysis with local fallback analysis
 function buildFailureAnalysis(test, backendAnalysis) {
   const localAnalysis = analyzeFailure(test);
@@ -304,10 +321,15 @@ function buildFailureAnalysis(test, backendAnalysis) {
     ...localAnalysis,
     ...backend,
 
+    // Intelligence classification from backend
     type:
       backend.failure_category ||
       localAnalysis.type ||
       "Unknown Failure",
+
+    // Original category from execution report
+    reportedCategory:
+      test.failure_category || "Not reported",
 
     severity:
       backend.severity ||
@@ -330,14 +352,47 @@ function buildFailureAnalysis(test, backendAnalysis) {
       localAnalysis.recommendation ||
       "Not available",
 
+    // Preserve evidence extracted by the local analyzer.
+    // Use backend values only when they are actually provided.
+    expectedValue:
+      backend.expected_value ??
+      localAnalysis.expectedValue ??
+      "Not available",
+
+    actualValue:
+      backend.actual_value ??
+      localAnalysis.actualValue ??
+      "Not available",
+
+    sourceLocation:
+      test.source_file ??
+      backend.source_file ??
+      backend.source_location ??
+      localAnalysis.sourceLocation ??
+      "Not available",
+
+    lineNumber:
+      test.line_number ??
+      backend.line_number ??
+      localAnalysis.lineNumber ??
+      "Not available",
+
+    columnNumber:
+      test.column_number ??
+      backend.column_number ??
+      localAnalysis.columnNumber ??
+      "Not available",
+
     debuggingSteps: Array.isArray(backend.debugging_steps)
       ? backend.debugging_steps
+      : Array.isArray(localAnalysis.debuggingSteps)
+      ? localAnalysis.debuggingSteps
       : [],
 
     frameworkInsight:
-      backend.framework_insight || "Not available",
+     backend.framework_insight || localAnalysis.frameworkInsight || "Not available",
 
-    confidence: backend.confidence,
+    confidence: backend.confidence ?? null,
 
     analysisType:
       backend.analysis_type || "Local rule-based"
@@ -360,6 +415,10 @@ function App() {
 
   const [frameworkFilter, setFrameworkFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [runSearch, setRunSearch] = useState("");
+  const [sortBy, setSortBy] = useState("newest");
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [expandedFailure, setExpandedFailure] = useState(null);
 
@@ -441,6 +500,10 @@ useEffect(() => {
     flakyProjectFilter
   );
 }, [flakyProjectFilter]);
+
+useEffect(() => {
+  setCurrentPage(1);
+}, [frameworkFilter, statusFilter, runSearch, pageSize]);
 
 useEffect(() => {
   localStorage.setItem(
@@ -829,6 +892,7 @@ const loadCorrelationData = useCallback(async () => {
     }
 
     setSelectedRun(run);
+    setActiveSubMenu("test-details");
     setTestDetails([]);
     setRunAnalyses([]);
     setDetailsError("");
@@ -954,6 +1018,7 @@ const loadCorrelationData = useCallback(async () => {
 
   
 // Filter runs by framework and test status
+
 const filteredRuns = useMemo(() => {
   return runs.filter((run) => {
     // Framework filter
@@ -961,7 +1026,7 @@ const filteredRuns = useMemo(() => {
       frameworkFilter === "all" ||
       getFramework(run) === frameworkFilter;
 
-    // Status filter: check whether the run contains that status
+    // Status filter
     const statusCounts = {
       passed: Number(run.passed ?? run.passed_tests ?? 0),
       failed: Number(run.failed ?? run.failed_tests ?? 0),
@@ -971,14 +1036,105 @@ const filteredRuns = useMemo(() => {
       error: Number(run.error ?? run.error_tests ?? 0),
     };
 
-    const matchesStatus =
+    const matchesSelectedStatus =
       statusFilter === "all" ||
       (statusCounts[statusFilter] ?? 0) > 0;
 
-    return matchesFramework && matchesStatus;
-      });
-}, [runs, frameworkFilter, statusFilter]);
+    // Search by project name or run ID
+    const searchText = runSearch.trim().toLowerCase();
 
+    const matchesSearch =
+      searchText === "" ||
+      getProject(run).toLowerCase().includes(searchText) ||
+      String(getRunId(run)).toLowerCase().includes(searchText);
+
+    return (
+      matchesFramework &&
+      matchesSelectedStatus &&
+      matchesSearch
+    );
+  });
+}, [runs, frameworkFilter, statusFilter, runSearch]);
+
+// Sort filtered test runs by actual execution timestamp
+const sortedRuns = useMemo(() => {
+  const data = [...filteredRuns];
+
+  const getRunTimestamp = (run) => {
+    const timestamp = Date.parse(run.created_at);
+    return Number.isNaN(timestamp) ? null : timestamp;
+  };
+
+  switch (sortBy) {
+    case "oldest":
+      return data.sort((a, b) => {
+        const timeA = getRunTimestamp(a);
+        const timeB = getRunTimestamp(b);
+
+        if (timeA === null && timeB === null) return 0;
+        if (timeA === null) return 1;
+        if (timeB === null) return -1;
+
+        return timeA - timeB;
+      });
+
+    case "failed":
+      return data.sort(
+        (a, b) =>
+          Number(b.failed ?? b.failed_tests ?? 0) -
+          Number(a.failed ?? a.failed_tests ?? 0)
+      );
+
+    case "passed":
+      return data.sort(
+        (a, b) =>
+          Number(b.passed ?? b.passed_tests ?? 0) -
+          Number(a.passed ?? a.passed_tests ?? 0)
+      );
+
+    case "total":
+      return data.sort(
+        (a, b) =>
+          Number(b.total_tests ?? b.total ?? 0) -
+          Number(a.total_tests ?? a.total ?? 0)
+      );
+
+    case "newest":
+    default:
+      return data.sort((a, b) => {
+        const timeA = getRunTimestamp(a);
+        const timeB = getRunTimestamp(b);
+
+        if (timeA === null && timeB === null) return 0;
+        if (timeA === null) return 1;
+        if (timeB === null) return -1;
+
+        return timeB - timeA;
+      });
+  }
+}, [filteredRuns, sortBy]);
+
+// Pagination
+const totalRuns = sortedRuns.length;
+const totalPages = Math.max(1, Math.ceil(totalRuns / pageSize));
+
+const paginatedRuns = useMemo(() => {
+  const startIndex = (currentPage - 1) * pageSize;
+
+  return sortedRuns.slice(startIndex, startIndex + pageSize);
+}, [sortedRuns, currentPage, pageSize]);
+
+const startRecord = totalRuns === 0
+  ? 0
+  : (currentPage - 1) * pageSize + 1;
+
+const endRecord = Math.min(currentPage * pageSize, totalRuns);
+
+const resetRunFilters = () => {
+  setFrameworkFilter("all");
+  setStatusFilter("all");
+  setRunSearch("");
+};
 
   // Filter tests by status
   const filteredTestDetails = useMemo(() => {
@@ -1195,7 +1351,7 @@ const filteredRuns = useMemo(() => {
             <span>{menu.title}</span>
 
             <span>
-              {expandedMenu === menu.id ? "−" : "+"}
+              {expandedMenu === menu.id ? "âˆ’" : "+"}
             </span>
           </button>
 
@@ -1307,7 +1463,7 @@ const filteredRuns = useMemo(() => {
                   key={group.fingerprint}
                 >
                   <h3>
-                    {group.occurrence_count} Occurrences —{" "}
+                    {group.occurrence_count} Occurrences -{" "}
                     {group.failure_category}
                   </h3>
 
@@ -1333,7 +1489,7 @@ const filteredRuns = useMemo(() => {
                       key={`${run.project}-${run.run_id}-${index}`}
                     >
                       <p>
-                        <strong>{run.run_id}</strong> —{" "}
+                        <strong>{run.run_id}</strong> -{" "}
                         {run.test_name} ({run.status})
                       </p>
 
@@ -1535,7 +1691,7 @@ const filteredRuns = useMemo(() => {
                         key={failure.fingerprint}
                       >
                         <h4>
-                          {failure.category} —{" "}
+                          {failure.category} -{" "}
                           {failure.occurrence_count} Occurrences
                         </h4>
 
@@ -1557,7 +1713,7 @@ const filteredRuns = useMemo(() => {
                           <p
                             key={`${test.run_id}-${test.test_id}-${index}`}
                           >
-                            {test.run_id} — {test.test_name}
+                            {test.run_id} - {test.test_name}
                           </p>
                         ))}
                       </div>
@@ -1565,11 +1721,14 @@ const filteredRuns = useMemo(() => {
                   )}
                 </div>
 
+             
                 {/* Retry Candidates */}
-                <div className="analytics-card"  hidden={activeSubMenu !== "failure-analytics"}>
+                <div
+                  className="analytics-card"
+                  hidden={activeSubMenu !== "failure-analytics"}
+                >
                   <h3>
-                    Retry Candidates (
-                    {analytics.retry_candidates_count || 0})
+                    Retry Candidates ({analytics.retry_candidates_count || 0})
                   </h3>
 
                   {retryCandidates.length === 0 ? (
@@ -1579,27 +1738,94 @@ const filteredRuns = useMemo(() => {
                       <table className="runs-table">
                         <thead>
                           <tr>
+                            <th>Test ID</th>
                             <th>Test Name</th>
-                            <th>Run ID</th>
-                            <th>Framework</th>
+                            <th>Latest Run ID</th>
                             <th>Status</th>
-                            <th>Retry Count</th>
-                            <th>Category</th>
+                            <th>Executions</th>
+                            <th>Total Retries</th>
+                            <th>Duration (ms)</th>
+                            <th>RTM Key</th>
+                            <th>Failure Category</th>
+                            <th>History</th>
                           </tr>
                         </thead>
 
                         <tbody>
                           {retryCandidates.map((test, index) => (
                             <tr
-                              key={`${test.run_id}-${test.test_id}-${index}`}
+                              key={`${test.project}-${test.framework}-${test.test_id || test.test_name || index}`}
                             >
-                              <td>{test.test_name}</td>
-                              <td>{test.run_id}</td>
-                              <td>{test.framework}</td>
-                              <td>{test.status}</td>
-                              <td>{test.retry_count}</td>
+                              <td>{test.test_id || "Not available"}</td>
+
+                              <td>{test.test_name || "Unnamed Test"}</td>
+
+                              <td>{test.run_id || "Not available"}</td>
+
                               <td>
-                                {test.failure_category || "Unknown"}
+                                <span
+                                  className={`status-badge ${String(
+                                    test.status || "unknown"
+                                  ).toLowerCase()}`}
+                                >
+                                  {test.status || "unknown"}
+                                </span>
+                              </td>
+
+                              <td>{test.execution_count ?? 0}</td>
+
+                              <td>{test.total_retry_count ?? 0}</td>
+
+                              <td>{test.duration_ms ?? 0}</td>
+
+                              <td>{test.rtm_test_case_key || "Not mapped"}</td>
+
+                              <td>
+                                {test.failure_category || "Not classified"}
+                              </td>
+
+                              <td>
+                                {test.execution_history?.length ? (
+                                  <details>
+                                    <summary>View History</summary>
+
+                                    <div className="execution-history">
+                                      {test.execution_history.map((item, historyIndex) => (
+                                        <div
+                                          className="execution-history-item"
+                                          key={`${item.run_id}-${historyIndex}`}
+                                        >
+                                          <p>
+                                            <strong>Run:</strong>{" "}
+                                            {item.run_id || "Not available"}
+                                          </p>
+
+                                          <p>
+                                            <strong>Status:</strong>{" "}
+                                            {item.status || "unknown"}
+                                          </p>
+
+                                          <p>
+                                            <strong>Retries:</strong>{" "}
+                                            {item.retry_count ?? 0}
+                                          </p>
+
+                                          <p>
+                                            <strong>Duration:</strong>{" "}
+                                            {item.duration_ms ?? 0} ms
+                                          </p>
+
+                                          <p>
+                                            <strong>Date:</strong>{" "}
+                                            {item.created_at || "Not available"}
+                                          </p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </details>
+                                ) : (
+                                  "No history"
+                                )}
                               </td>
                             </tr>
                           ))}
@@ -1613,50 +1839,96 @@ const filteredRuns = useMemo(() => {
             )}
           </section>
 
-          {/* Filters */}
-          <section className="filter-section"  hidden={activeSubMenu !== "recent-runs"}>
-
+          
+        {/* Recent Test Runs Filters */}
+        <section
+            className="filter-section"
+            hidden={activeSubMenu !== "recent-runs"}
+            >
             <div className="filter-group">
-              <label htmlFor="frameworkFilter">
-                Framework
-              </label>
-
-              <select
-                id="frameworkFilter"
-                value={frameworkFilter}
-                onChange={(event) =>
-                  setFrameworkFilter(event.target.value)
-                }
-              >
-                <option value="all">All Frameworks</option>
-                <option value="playwright">Playwright</option>
-                <option value="selenium">Selenium</option>
-              </select>
+            <label htmlFor="runSearch">Search Test Runs</label>
+            <input
+            id="runSearch"
+            type="text"
+            placeholder="Search Project Name or Run ID..."
+            value={runSearch}
+            onChange={(event) => setRunSearch(event.target.value)}
+            />
             </div>
 
             <div className="filter-group">
-              <label htmlFor="statusFilter">
-                Test Status
-              </label>
+            <label htmlFor="frameworkFilter">Framework</label>
+            <select
+            id="frameworkFilter"
+            value={frameworkFilter}
+            onChange={(event) =>
+              setFrameworkFilter(event.target.value)
+            }
+            >
+            <option value="all">All Frameworks</option>
+            <option value="playwright">Playwright</option>
+            <option value="selenium">Selenium</option>
+            </select>
+           </div>
 
-              <select
-                id="statusFilter"
-                value={statusFilter}
-                onChange={(event) =>
-                  setStatusFilter(event.target.value)
-                }
-              >
-                <option value="all">All Statuses</option>
-                <option value="passed">Passed</option>
-                <option value="failed">Failed</option>
-                <option value="skipped">Skipped</option>
-                <option value="flaky">Flaky</option>
-                <option value="timed_out">Timed Out</option>
-                <option value="error">Error</option>
-              </select>
+            <div className="filter-group">
+            <label htmlFor="statusFilter">Test Status</label>
+           <select
+            id="statusFilter"
+            value={statusFilter}
+            onChange={(event) =>
+              setStatusFilter(event.target.value)
+                  }
+            >
+            <option value="all">All Statuses</option>
+            <option value="passed">Passed</option>
+            <option value="failed">Failed</option>
+            <option value="skipped">Skipped</option>
+            <option value="flaky">Flaky</option>
+            <option value="timed_out">Timed Out</option>
+            <option value="error">Error</option>
+            </select>
             </div>
 
+            <div className="filter-group">
+              <label>Actions</label>
+              <button
+                type="button"
+                className="view-button"
+                onClick={resetRunFilters}
+              >
+                Reset Filters
+                <div className="filter-group">
+                <label htmlFor="sortBy">Sort By</label>
+                <select
+                  id="sortBy"
+                  value={sortBy}
+                  onChange={(event) => setSortBy(event.target.value)}
+                >
+                  <option value="newest">Newest First</option>
+                  <option value="oldest">Oldest First</option>
+                  <option value="failed">Most Failed</option>
+                  <option value="passed">Most Passed</option>
+                  <option value="total">Most Tests</option>
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label htmlFor="pageSize">Records Per Page</label>
+                <select
+                  id="pageSize"
+                  value={pageSize}
+                  onChange={(event) => setPageSize(Number(event.target.value))}
+                >
+                  <option value={10}>10</option>
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                </select>
+              </div>
+              </button>
+            </div>
           </section>
+
 
           {/* Flaky Test Filters */}
           <section
@@ -1785,7 +2057,7 @@ const filteredRuns = useMemo(() => {
                         <div>
                           <h3>{test.test_name}</h3>
                           <p>
-                            {test.project} · {test.framework} · {test.test_id}
+                            {test.project} Â· {test.framework} Â· {test.test_id}
                           </p>
                         </div>
 
@@ -1919,7 +2191,7 @@ const filteredRuns = useMemo(() => {
                         <div>
                           <h3>{test.test_name}</h3>
                           <p>
-                            {test.project} · {test.framework} · {test.test_id}
+                            {test.project} Â· {test.framework} Â· {test.test_id}
                           </p>
                         </div>
 
@@ -2263,138 +2535,278 @@ const filteredRuns = useMemo(() => {
                 </div>
 
                 <div className="root-cause-groups">
-                  <h3>Root Cause Analysis</h3>
+                  
+                      <h3>Root Cause Analysis</h3>
 
-                  {!rootCauseData.root_cause_groups?.length ? (
-                    <p>No failure patterns identified.</p>
-                  ) : (
-                    rootCauseData.root_cause_groups.map((group) => (
-                      <div
-                        className="root-cause-card"
-                        key={group.fingerprint}
-                      >
-                        <div className="root-cause-card-header">
-                          <div>
-                            <h4>
-                              {group.failure_category} —{" "}
-                              {group.occurrence_count} Occurrences
-                            </h4>
-
-                            <p>
-                              Framework:{" "}
-                              {group.frameworks?.join(", ") || "Unknown"}
-                            </p>
-                          </div>
-
-                          <span
-                            className={`severity-badge ${group.severity}`}
+                      {!rootCauseData.root_cause_groups?.length ? (
+                        <p>No failure patterns identified.</p>
+                      ) : (
+                        rootCauseData.root_cause_groups.map((group) => (
+                          <div
+                            className="root-cause-card"
+                            key={group.fingerprint}
                           >
-                            {group.severity}
-                          </span>
-                        </div>
+                            <div className="root-cause-card-header">
+                              <div>
+                                <h4>
+                                  {group.failure_category} -{" "}
+                                  {group.occurrence_count} Occurrences
+                                </h4>
 
-                        <div className="root-cause-metrics">
-                          <span>
-                            Confidence:{" "}
-                            {(
-                              (Number(group.confidence) || 0) * 100
-                            ).toFixed(0)}%
-                          </span>
+                                <p>
+                                  Framework:{" "}
+                                  {group.frameworks?.join(", ") || "Unknown"}
+                                </p>
+                              </div>
 
-                          <span>
-                            Projects: {group.projects?.length || 0}
-                          </span>
-
-                          <span>
-                            Affected Tests:{" "}
-                            {group.affected_tests?.length || 0}
-                          </span>
-                        </div>
-
-                        <div className="root-cause-detail">
-                          <strong>Probable Cause</strong>
-                          <p>{group.probable_cause}</p>
-                        </div>
-
-                        <div className="root-cause-detail">
-                          <strong>Recommended Action</strong>
-                          <p>{group.recommendation}</p>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="root-cause-expand-button"
-                          onClick={() =>
-                            setExpandedRootCause(
-                              expandedRootCause === group.fingerprint
-                                ? null
-                                : group.fingerprint
-                            )
-                          }
-                        >
-                          {expandedRootCause === group.fingerprint
-                            ? "Hide Details"
-                            : "View Root Cause Details"}
-                        </button>
-
-                        {expandedRootCause === group.fingerprint && (
-                          <div className="root-cause-expanded">
-                            <div>
-                              <strong>Detailed Root Cause</strong>
-                              <p>{group.root_cause}</p>
+                              <span className={`severity-badge ${group.severity}`}>
+                                {group.severity}
+                              </span>
                             </div>
 
-                            <div>
-                              <strong>Normalized Error</strong>
-                              <p className="root-cause-error">
-                                {group.normalized_error}
+                            {/* Root Cause Metrics */}
+                            <div className="root-cause-metrics">
+                              <span>
+                                Confidence:{" "}
+                                {(Number(group.confidence) * 100 || 0).toFixed(0)}%
+                              </span>
+
+                              <span>
+                                Projects: {group.projects?.length || 0}
+                              </span>
+
+                              <span>
+                                Affected Tests:{" "}
+                                {group.affected_test_count ??
+                                  group.affected_tests?.length ??
+                                  0}
+                              </span>
+
+                              <span>
+                                Occurrences: {group.occurrence_count || 0}
+                              </span>
+                            </div>
+
+                            {/* Recurrence Status */}
+                            <div className="root-cause-detail">
+                              <strong>Recurrence Status</strong>
+
+                              <p>
+                                {group.recurring
+                                  ? "Recurring - This failure pattern has appeared multiple times."
+                                  : "Not recurring yet - Only one occurrence detected."}
                               </p>
                             </div>
 
-                            <div>
-                              <strong>Framework Insight</strong>
-                              <p>{group.framework_insight}</p>
+                            {/* Timeline */}
+                            <div className="root-cause-timeline">
+                              <div>
+                                <strong>First Seen</strong>
+                                <p>{group.first_seen || "Not available"}</p>
+                              </div>
+
+                              <div>
+                                <strong>Last Seen</strong>
+                                <p>{group.last_seen || "Not available"}</p>
+                              </div>
                             </div>
 
-                            <div>
-                              <strong>Debugging Steps</strong>
-                              <ol>
-                                {(group.debugging_steps || []).map(
-                                  (step, index) => (
-                                    <li key={index}>{step}</li>
-                                  )
-                                )}
-                              </ol>
+                            {/* Probable Cause */}
+                            <div className="root-cause-detail">
+                              <strong>Probable Cause</strong>
+                              <p>{group.probable_cause || "Not available"}</p>
                             </div>
 
-                            <div>
-                              <strong>Affected Test Runs</strong>
+                            {/* Recommended Action */}
+                            <div className="root-cause-detail">
+                              <strong>Recommended Action</strong>
+                              <p>{group.recommendation || "Not available"}</p>
+                            </div>
 
-                              {(group.runs || []).map((run, index) => (
-                                <div
-                                  className="root-cause-run"
-                                  key={`${run.run_id}-${index}`}
-                                >
-                                  <strong>{run.run_id}</strong>
-                                  <span>{run.project}</span>
-                                  <span>{run.status}</span>
-                                  <small>{run.created_at}</small>
+                            <button
+                              type="button"
+                              className="root-cause-expand-button"
+                              onClick={() =>
+                                setExpandedRootCause(
+                                  expandedRootCause === group.fingerprint
+                                    ? null
+                                    : group.fingerprint
+                                )
+                              }
+                            >
+                              {expandedRootCause === group.fingerprint
+                                ? "Hide Details"
+                                : "View Root Cause Details"}
+                            </button>
+
+                            {expandedRootCause === group.fingerprint && (
+                              <div className="root-cause-expanded">
+
+                                {/* Detailed Root Cause */}
+                                <div>
+                                  <strong>Detailed Root Cause</strong>
+                                  <p>{group.root_cause || "Not available"}</p>
                                 </div>
-                              ))}
-                            </div>
 
-                            <div>
-                              <strong>Failure Fingerprint</strong>
-                              <p className="root-cause-fingerprint">
-                                {group.fingerprint}
-                              </p>
-                            </div>
+                                {/* Normalized Error */}
+                                <div>
+                                  <strong>Normalized Error</strong>
+                                  <p className="root-cause-error">
+                                    {group.normalized_error || "Not available"}
+                                  </p>
+                                </div>
+
+                                {/* Framework Insight */}
+                                <div>
+                                  <strong>Framework Insight</strong>
+                                  <p>
+                                    {group.framework_insight || "Not available"}
+                                  </p>
+                                </div>
+
+                                {/* Project-wise Recurrence */}
+                                <div>
+                                  <strong>Project-wise Recurrence</strong>
+
+                                  {Object.entries(
+                                    group.recurrence_by_project || {}
+                                  ).length === 0 ? (
+                                    <p>No project recurrence data available.</p>
+                                  ) : (
+                                    Object.entries(
+                                      group.recurrence_by_project
+                                    ).map(([projectName, count]) => (
+                                      <div
+                                        className="root-cause-run"
+                                        key={projectName}
+                                      >
+                                        <strong>{projectName}</strong>
+                                        <span>{count} Occurrences</span>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+
+                                {/* Affected Tests */}
+                                <div>
+                                  <strong>Affected Tests</strong>
+
+                                  {(group.affected_tests || []).length === 0 ? (
+                                    <p>No affected test details available.</p>
+                                  ) : (
+                                    group.affected_tests.map((test, index) => (
+                                      <div
+                                        className="root-cause-run"
+                                        key={`${test.project}-${test.test_id}-${index}`}
+                                      >
+                                        <strong>
+                                          {test.test_id || "No Test ID"}
+                                        </strong>
+                                        <span>
+                                          {test.test_name || "Unnamed Test"}
+                                        </span>
+                                        <span>
+                                          Project: {test.project || "Unknown"}
+                                        </span>
+                                        <span>
+                                          Occurrences: {test.occurrence_count ?? "N/A"}
+                                        </span>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+
+                                {/* Debugging Steps */}
+                                <div>
+                                  <strong>Debugging Steps</strong>
+
+                                  <ol>
+                                    {(group.debugging_steps || []).map(
+                                      (step, index) => (
+                                        <li key={index}>{step}</li>
+                                      )
+                                    )}
+                                  </ol>
+                                </div>
+
+                                {/* Original Error Evidence */}
+                                <div>
+                                  <strong>Original Error Evidence</strong>
+
+                                  {(group.error_examples || []).length === 0 ? (
+                                    <p>No original error examples available.</p>
+                                  ) : (
+                                    group.error_examples.map((example, index) => (
+                                      <div
+                                        className="root-cause-evidence"
+                                        key={`${example.run_id}-${index}`}
+                                      >
+                                        <p>
+                                          <strong>Test:</strong>{" "}
+                                          {example.test_name || example.test_id || "Unknown"}
+                                        </p>
+
+                                        <p>
+                                          <strong>Run ID:</strong>{" "}
+                                          {example.run_id || "Unknown"}
+                                        </p>
+
+                                        <p>
+                                          <strong>Status:</strong>{" "}
+                                          {example.status || "Unknown"}
+                                        </p>
+
+                                        <p>
+                                          <strong>Error Message:</strong>
+                                        </p>
+
+                                        <pre>
+                                          {example.error_message || "No error message stored"}
+                                        </pre>
+
+                                        {example.stack_trace && (
+                                          <details>
+                                            <summary>View Stack Trace</summary>
+                                            <pre>{example.stack_trace}</pre>
+                                          </details>
+                                        )}
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+
+                                {/* Affected Test Runs */}
+                                <div>
+                                  <strong>Affected Test Runs</strong>
+
+                                  {(group.runs || []).map((run, index) => (
+                                    <div
+                                      className="root-cause-run"
+                                      key={`${run.run_id}-${index}`}
+                                    >
+                                      <strong>{run.run_id}</strong>
+                                      <span>{run.project}</span>
+                                      <span>{run.status}</span>
+                                      <small>{run.created_at}</small>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                {/* Failure Fingerprint */}
+                                <div>
+                                  <strong>Failure Fingerprint</strong>
+                                  <p className="root-cause-fingerprint">
+                                    {group.fingerprint}
+                                  </p>
+                                </div>
+
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
+                        ))
+                      )}
+                    </div>
+
 
                 <p className="root-cause-note">
                   Note: Root causes are rule-based hypotheses derived
@@ -2409,10 +2821,10 @@ const filteredRuns = useMemo(() => {
           <section className="runs-section" hidden={activeSubMenu !== "recent-runs"}>
 
             <h2>Recent Test Runs</h2>
-
+            
             {filteredRuns.length === 0 ? (
               <p>
-                No test runs found for the selected framework.
+               No test runs found for the selected filters or search.
               </p>
             ) : (
               <div className="table-container">
@@ -2433,7 +2845,7 @@ const filteredRuns = useMemo(() => {
                   </thead>
 
                   <tbody>
-                    {filteredRuns.map((run, index) => (
+                    {paginatedRuns.map((run, index) => (
                       <tr
                         key={`${getProject(run)}-${getRunId(run)}-${index}`}
                       >
@@ -2473,6 +2885,34 @@ const filteredRuns = useMemo(() => {
                   </tbody>
 
                 </table>
+                <div className="pagination-container">
+                  <p>
+                    Showing <strong>{startRecord}-{endRecord}</strong> of{" "}
+                    <strong>{totalRuns}</strong> test runs
+                  </p>
+
+                  <div className="pagination-buttons">
+                    <button
+                      type="button"
+                      disabled={currentPage === 1}
+                      onClick={() => setCurrentPage((page) => page - 1)}
+                    >
+                      Previous
+                    </button>
+
+                    <span>
+                      Page {currentPage} of {totalPages}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((page) => page + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -2489,7 +2929,12 @@ const filteredRuns = useMemo(() => {
               <section className="test-details-section">
 
               <h2>Test Results</h2>
-
+              <p>
+                <strong>Run Timestamp:</strong>{" "}
+                {selectedRun.created_at
+                  ? new Date(selectedRun.created_at).toLocaleString()
+                  : "Not available"}
+              </p>
               <p>
                 <strong>Project:</strong>{" "}
                 {getProject(selectedRun)}
@@ -2536,14 +2981,16 @@ const filteredRuns = useMemo(() => {
                       <table className="tests-table">
 
                         <thead>
-                          <tr>
-                            <th>Test Name</th>
-                            <th>Status</th>
-                            <th>Duration (ms)</th>
-                            <th>Retries</th>
-                            <th>Analysis</th>
-                          </tr>
-                        </thead>
+  <tr>
+    <th>Test ID</th>
+    <th>Test Name</th>
+    <th>RTM Test Case Key</th>
+    <th>Status</th>
+    <th>Duration (ms)</th>
+    <th>Retry Count</th>
+    <th>Analysis</th>
+  </tr>
+</thead>
 
                         <tbody>
                           {filteredTestDetails.map((test, index) => {
@@ -2576,9 +3023,17 @@ const filteredRuns = useMemo(() => {
 
                                 <tr>
                                   <td>
+                                    {test.test_id ?? test.id ?? "Not available"}
+                                  </td>
+
+                                  <td>
                                     {test.test_name ??
                                       test.name ??
                                       "Unnamed Test"}
+                                  </td>
+
+                                  <td>
+                                    {test.rtm_test_case_key ?? "Not mapped"}
                                   </td>
 
                                   <td>
@@ -2612,7 +3067,7 @@ const filteredRuns = useMemo(() => {
                                           : "View Analysis"}
                                       </button>
                                     ) : (
-                                      "—"
+                                      "-"
                                     )}
                                   </td>
                                 </tr>
@@ -2620,10 +3075,7 @@ const filteredRuns = useMemo(() => {
                                 {expandedFailure === testId &&
                                   isFailure && (
                                     <tr>
-                                      <td
-                                        colSpan={5}
-                                        className="failure-details-cell"
-                                      >
+                                      <td colSpan={7} className="failure-details-cell">
                                         <div className="failure-analysis">
 
                                           <h3>Failure Details</h3>
@@ -2735,11 +3187,14 @@ const filteredRuns = useMemo(() => {
                                           </div>
 
                                           <p>
-                                            <strong>Category:</strong>{" "}
-                                            {test.failure_category ||
-                                              analysis.type ||
-                                              "Not classified"}
-                                          </p>
+                                              <strong>Reported Category:</strong>{" "}
+                                              {analysis.reportedCategory}
+                                            </p>
+
+                                            <p>
+                                              <strong>Intelligence Classification:</strong>{" "}
+                                              {analysis.type}
+                                            </p>
 
                                           <p>
                                             <strong>Retry Count:</strong>{" "}
@@ -2795,3 +3250,5 @@ const filteredRuns = useMemo(() => {
 }
 
 export default App;
+
+

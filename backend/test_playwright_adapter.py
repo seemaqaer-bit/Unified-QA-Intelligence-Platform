@@ -29,10 +29,15 @@ report = {
                                 {
                                     "status": "failed",
                                     "duration": 900,
-                                    "errors": [
+                                   "errors": [
                                         {
                                             "message": "Expected error message",
-                                            "stack": "Sample stack trace"
+                                            "stack": "Sample stack trace",
+                                            "location": {
+                                                "file": "tests/login.spec.js",
+                                                "line": 25,
+                                                "column": 12
+                                            }
                                         }
                                     ]
                                 }
@@ -147,5 +152,8 @@ assert actual_statuses == expected_statuses, (
 assert normalized_run.tests[1].error_message == "Expected error message"
 assert normalized_run.tests[1].stack_trace == "Sample stack trace"
 assert normalized_run.tests[4].retry_count == 1
+assert normalized_run.tests[1].source_file == "tests/login.spec.js"
+assert normalized_run.tests[1].line_number == 25
+assert normalized_run.tests[1].column_number == 12
 
 print("\nSUCCESS: All adapter tests passed!")

@@ -6,7 +6,19 @@ from typing import Any
 from common_report_schema import NormalizedTestResult, NormalizedTestRun
 from adapters.base_adapter import BaseAdapter
 
+ANSI_ESCAPE_PATTERN = re.compile(
+    r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])"
+)
 
+
+def strip_ansi_codes(value: str | None) -> str | None:
+    """
+    Remove ANSI terminal formatting codes from error messages.
+    """
+    if value is None:
+        return None
+
+    return ANSI_ESCAPE_PATTERN.sub("", str(value))
 class PlaywrightAdapter(BaseAdapter):
     """
     Converts Playwright JSON reports into the common QA report schema.
@@ -113,6 +125,9 @@ class PlaywrightAdapter(BaseAdapter):
                         error_message = None
                         stack_trace = None
                         failure_category = None
+                        source_file = None
+                        line_number = None
+                        column_number = None
 
                         # Prefer the last failed result for failure details.
                         for result in reversed(results):
@@ -124,20 +139,31 @@ class PlaywrightAdapter(BaseAdapter):
                                 error = errors[0]
 
                             if error:
+                                location = {}
+
                                 if isinstance(error, dict):
                                     error_message = (
                                         error.get("message")
                                         or error.get("value")
                                     )
                                     stack_trace = error.get("stack")
+                                    location = error.get("location") or {}
+
                                 else:
                                     error_message = str(error)
 
+                                if isinstance(location, dict):
+                                    source_file = location.get("file")
+                                    line_number = location.get("line")
+                                    column_number = location.get("column")
+
                                 break
+
+                        error_message = strip_ansi_codes(error_message)
+                        stack_trace = strip_ansi_codes(stack_trace)
 
                         if error_message:
                             message = error_message.lower()
-
                             if "timeout" in message:
                                 failure_category = "timeout"
                             elif "expect" in message or "assert" in message:
@@ -168,6 +194,9 @@ class PlaywrightAdapter(BaseAdapter):
                                 failure_category=failure_category,
                                 error_message=error_message,
                                 stack_trace=stack_trace,
+                                source_file=source_file,
+                                line_number=line_number,
+                                column_number=column_number,
                                 rtm_test_case_key=None
                             )
                         )

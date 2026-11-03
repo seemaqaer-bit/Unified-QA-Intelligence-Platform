@@ -199,7 +199,7 @@ button:disabled {
 }
 
 .filter-group label {
-  color: #475569;
+  color: hwb(60 20% 80%);
   font-size: 13px;
   font-weight: 600;
 }
@@ -1492,3 +1492,135 @@ button:disabled {
 [hidden] {
   display: none !important;
 }
+
+.pagination-container {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding: 15px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.pagination-container p {
+  margin: 0;
+  color: #475569;
+  font-size: 14px;
+}
+
+.pagination-buttons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pagination-buttons button {
+  padding: 8px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: white;
+  color: #485533;
+  cursor: pointer;
+}
+
+.pagination-buttons button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pagination-buttons span {
+  font-size: 14px;
+  color: #334155;
+  font-weight: 600;
+}
+.execution-history {
+  min-width: 220px;
+  max-width: 320px;
+  max-height: 250px;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+
+.execution-history-item {
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #f9fafb;
+}
+
+.execution-history-item p {
+  margin: 4px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.execution-history summary {
+  cursor: pointer;
+  color: #2563eb;
+  font-weight: 600;
+}
+
+
+.root-cause-timeline {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 16px 0;
+}
+
+.root-cause-timeline > div {
+  padding: 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #f9fafb;
+}
+
+.root-cause-timeline p {
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.root-cause-evidence {
+  padding: 14px;
+  margin: 12px 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #f9fafb;
+}
+
+.root-cause-evidence p {
+  overflow-wrap: anywhere;
+}
+
+.root-cause-evidence pre {
+  padding: 12px;
+  margin: 8px 0;
+  background: #f3f4f6;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.root-cause-evidence details {
+  margin-top: 12px;
+}
+
+.root-cause-evidence summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+@media (max-width: 650px) {
+  .root-cause-timeline {
+    grid-template-columns: 1fr;
+  }
+}
+

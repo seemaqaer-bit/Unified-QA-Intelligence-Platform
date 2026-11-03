@@ -1,0 +1,415 @@
+BACKEND API INSPECTION
+
+========== class TestRun | Line 58 ==========
+    error_message: str | None = None
+    stack_trace: str | None = None
+    source_file: str | None = None
+    line_number: int | None = None
+    column_number: int | None = None
+
+    # Optional RTM integration
+    rtm_test_case_key: str | None = None
+
+
+class TestRun(BaseModel):
+    project: str
+    run_id: str
+    framework: str = Field(min_length=1)
+    environment: str
+    tests: list[TestResult]
+class FailureAnalysisRequest(BaseModel):
+    framework: str
+    error_message: str
+    stack_trace: str | None = None
+class TestDataAnalysisRequest(BaseModel):
+    test_data: dict[str, Any]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataGenerationRequest(BaseModel):
+    test_type: Literal["valid", "invalid", "boundary", "random"]
+    count: int = Field(default=5, ge=1, le=100)
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataValidationRequest(BaseModel):
+    records: list[dict[str, Any]]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class RequirementAnalysisRequest(BaseModel):
+    requirement_text: str = Field(min_length=1)
+class RequirementCreateRequest(BaseModel):
+    project: str = Field(min_length=1)
+    requirement_key: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str | None = None
+    requirement_type: Literal[
+        "epic", "feature", "user_story",
+        "pbi", "brd", "frd", "other"
+    ] = "user_story"
+    priority: Literal[
+        "low", "medium", "high", "critical"
+    ] = "medium"
+
+class TestCaseGenerationRequest(BaseModel):
+    requirement_text: str = ""
+    acceptance_criteria: str = ""
+    scenario_types: list[str] | None = None
+    max_test_cases: int = 50
+
+class AcceptanceCriteriaCreateRequest(BaseModel):
+    requirement_id: int = Field(gt=0)
+    criterion_key: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+
+class RTMTestCaseCreateRequest(BaseModel):
+
+========== class TestResult | Line 38 ==========
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DB_PATH = Path(__file__).resolve().parent / "qa_platform.db"
+
+
+class TestResult(BaseModel):
+    test_id: str
+    name: str
+    status: Literal[
+        "passed", "failed", "skipped",
+        "timed_out", "error", "flaky", "unknown"
+    ]
+    duration_ms: int = Field(default=0, ge=0)
+    retry_count: int = Field(default=0, ge=0)
+    failure_category: str | None = None
+    error_message: str | None = None
+    stack_trace: str | None = None
+    source_file: str | None = None
+    line_number: int | None = None
+    column_number: int | None = None
+
+    # Optional RTM integration
+    rtm_test_case_key: str | None = None
+
+
+class TestRun(BaseModel):
+    project: str
+    run_id: str
+    framework: str = Field(min_length=1)
+    environment: str
+    tests: list[TestResult]
+class FailureAnalysisRequest(BaseModel):
+    framework: str
+    error_message: str
+    stack_trace: str | None = None
+class TestDataAnalysisRequest(BaseModel):
+    test_data: dict[str, Any]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataGenerationRequest(BaseModel):
+    test_type: Literal["valid", "invalid", "boundary", "random"]
+    count: int = Field(default=5, ge=1, le=100)
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataValidationRequest(BaseModel):
+    records: list[dict[str, Any]]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class RequirementAnalysisRequest(BaseModel):
+    requirement_text: str = Field(min_length=1)
+class RequirementCreateRequest(BaseModel):
+    project: str = Field(min_length=1)
+    requirement_key: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str | None = None
+    requirement_type: Literal[
+
+========== @app.post\("/api/test-runs"\) | Line 310 ==========
+
+
+initialize_database()
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
+
+
+@app.post("/api/test-runs")
+def ingest_test_run(run: TestRun):
+
+    counts = {
+        status: sum(
+            1 for test in run.tests
+            if test.status == status
+        )
+        for status in STATUSES
+    }
+
+    total_duration = sum(
+        test.duration_ms for test in run.tests
+    )
+
+    try:
+        with get_connection() as conn:
+
+             # Validate RTM test case references when provided
+            for test in run.tests:
+
+                if test.rtm_test_case_key:
+                    rtm_test_case = conn.execute("""
+                        SELECT id
+                        FROM rtm_test_cases
+                        WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                        AND LOWER(TRIM(test_case_key)) =
+                            LOWER(TRIM(?))
+                    """, (
+                        run.project.strip(),
+                        test.rtm_test_case_key.strip()
+                    )).fetchone()
+
+                    if not rtm_test_case:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                f"RTM test case "
+                                f"'{test.rtm_test_case_key}' "
+                                f"does not exist in project "
+                                f"'{run.project}'."
+                            )
+                        )
+            cursor = conn.execute("""
+            
+                INSERT INTO test_runs (
+                    project, run_id, framework, environment,
+                    total_tests, total_duration_ms
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                run.project,
+                run.run_id,
+                run.framework,
+                run.environment,
+                len(run.tests),
+                total_duration
+
+========== @app.get\("/api/test-runs"\) | Line 416 ==========
+        "message": "Test run saved successfully",
+        "run_id": run.run_id,
+        "framework": run.framework,
+        "total_tests": len(run.tests),
+        "results": counts,
+        "total_duration_ms": total_duration
+    }
+
+
+# Updated endpoint: includes individual status counts
+@app.get("/api/test-runs")
+def get_test_runs():
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                tr.environment,
+                tr.total_tests,
+                tr.total_duration_ms,
+                tr.created_at,
+
+                COUNT(res.id) AS result_count,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'passed'
+                    THEN 1 ELSE 0 END) AS passed,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) IN ('failed', 'timed_out', 'error')
+                    THEN 1 ELSE 0 END) AS failed,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'skipped'
+                    THEN 1 ELSE 0 END) AS skipped,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'flaky'
+                    THEN 1 ELSE 0 END) AS flaky,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'timed_out'
+                    THEN 1 ELSE 0 END) AS timed_out,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'error'
+                    THEN 1 ELSE 0 END) AS error,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'unknown'
+                    THEN 1 ELSE 0 END) AS unknown
+
+            FROM test_runs tr
+            LEFT JOIN test_results res
+                ON tr.id = res.run_db_id
+            GROUP BY tr.id
+            ORDER BY tr.id DESC
+        """).fetchall()
+
+    return {"test_runs": [dict(row) for row in rows]}
+
+
+@app.get("/api/test-runs/{project}/{run_id}/tests")
+def get_run_tests(project: str, run_id: str):
+
+    with get_connection() as conn:
+        
+        run = conn.execute("""
+            SELECT id FROM test_runs
+            WHERE project = ? AND run_id = ?
+        """, (project, run_id)).fetchone()
+
+        if run is None:
+
+========== CREATE TABLE IF NOT EXISTS test_runs | Line 151 ==========
+    # Enable foreign key constraints
+    conn.execute("PRAGMA foreign_keys = ON")
+
+    return conn
+
+
+def initialize_database():
+    with get_connection() as conn:
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS test_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                framework TEXT NOT NULL,
+                environment TEXT NOT NULL,
+                total_tests INTEGER NOT NULL,
+                total_duration_ms INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, run_id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS test_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_db_id INTEGER NOT NULL,
+                test_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                retry_count INTEGER NOT NULL,
+                failure_category TEXT,
+                FOREIGN KEY(run_db_id)
+                    REFERENCES test_runs(id)
+                    ON DELETE CASCADE
+            )
+        """)
+         # RTM Module: Requirements
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS requirements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                requirement_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT,
+                requirement_type TEXT NOT NULL DEFAULT 'user_story',
+                priority TEXT NOT NULL DEFAULT 'medium',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, requirement_key)
+            )
+        """)
+
+        # RTM Module: Acceptance Criteria
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS acceptance_criteria (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requirement_id INTEGER NOT NULL,
+                criterion_key TEXT NOT NULL,
+                description TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(requirement_id)
+                    REFERENCES requirements(id)
+                    ON DELETE CASCADE,
+                UNIQUE(requirement_id, criterion_key)
+            )
+        """)
+
+========== CREATE TABLE IF NOT EXISTS test_results | Line 165 ==========
+                framework TEXT NOT NULL,
+                environment TEXT NOT NULL,
+                total_tests INTEGER NOT NULL,
+                total_duration_ms INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, run_id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS test_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_db_id INTEGER NOT NULL,
+                test_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                retry_count INTEGER NOT NULL,
+                failure_category TEXT,
+                FOREIGN KEY(run_db_id)
+                    REFERENCES test_runs(id)
+                    ON DELETE CASCADE
+            )
+        """)
+         # RTM Module: Requirements
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS requirements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                requirement_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT,
+                requirement_type TEXT NOT NULL DEFAULT 'user_story',
+                priority TEXT NOT NULL DEFAULT 'medium',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, requirement_key)
+            )
+        """)
+
+        # RTM Module: Acceptance Criteria
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS acceptance_criteria (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requirement_id INTEGER NOT NULL,
+                criterion_key TEXT NOT NULL,
+                description TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(requirement_id)
+                    REFERENCES requirements(id)
+                    ON DELETE CASCADE,
+                UNIQUE(requirement_id, criterion_key)
+            )
+        """)
+
+        # RTM Module: Test Cases
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS rtm_test_cases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                test_case_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                scenario_type TEXT NOT NULL DEFAULT 'positive',
+                steps TEXT,
+                expected_result TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, test_case_key)
+            )

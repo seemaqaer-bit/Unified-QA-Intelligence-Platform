@@ -47,6 +47,9 @@ class TestResult(BaseModel):
     failure_category: str | None = None
     error_message: str | None = None
     stack_trace: str | None = None
+    source_file: str | None = None
+    line_number: int | None = None
+    column_number: int | None = None
 
     # Optional RTM integration
     rtm_test_case_key: str | None = None
@@ -273,6 +276,23 @@ def initialize_database():
                 ADD COLUMN rtm_test_case_key TEXT
             """)
 
+        if "source_file" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN source_file TEXT
+            """)
+
+        if "line_number" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN line_number INTEGER
+            """)
+
+        if "column_number" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN column_number INTEGER
+            """)
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_test_results_rtm_key
             ON test_results(rtm_test_case_key)
@@ -353,9 +373,10 @@ def ingest_test_run(run: TestRun):
                     run_db_id, test_id, name, status,
                     duration_ms, retry_count, failure_category,
                     error_message, stack_trace,
+                    source_file, line_number, column_number,
                     rtm_test_case_key
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
                 (
                     run_db_id,
@@ -367,6 +388,9 @@ def ingest_test_run(run: TestRun):
                     test.failure_category,
                     test.error_message,
                     test.stack_trace,
+                    test.source_file,
+                    test.line_number,
+                    test.column_number,
                     test.rtm_test_case_key
                 )
                 for test in run.tests
@@ -452,25 +476,28 @@ def get_run_tests(project: str, run_id: str):
             )
 
         rows = conn.execute("""
-            SELECT
-                test_id,
-                name,
-                status,
-                duration_ms,
-                retry_count,
-                failure_category,
-                error_message,
-                stack_trace,
-                rtm_test_case_key
-            FROM test_results
-            WHERE run_db_id = ?
-            ORDER BY id
-        """, (run["id"],)).fetchall()
+                    SELECT
+                        test_id,
+                        name,
+                        status,
+                        duration_ms,
+                        retry_count,
+                        failure_category,
+                        error_message,
+                        stack_trace,
+                        source_file,
+                        line_number,
+                        column_number,
+                        rtm_test_case_key
+                    FROM test_results
+                    WHERE run_db_id = ?
+                    ORDER BY id
+                """, (run["id"],)).fetchall()
 
-    return {
-        "run_id": run_id,
-        "tests": [dict(row) for row in rows]
-    }
+        return {
+                "run_id": run_id,
+                "tests": [dict(row) for row in rows]
+            }
 
 
 @app.get("/api/summary")
@@ -749,37 +776,82 @@ def get_failure_analytics():
             for row in trend_rows
         ]
 
-        # 5. Retry candidates
+        
+              # 5. Retry candidates - grouped by unique test
         retry_rows = conn.execute("""
             SELECT
                 tr.project,
                 tr.run_id,
                 tr.framework,
+                tr.created_at,
+                res.id AS result_id,
                 res.test_id,
                 res.name,
                 res.status,
+                res.duration_ms,
                 res.retry_count,
-                res.failure_category
+                res.failure_category,
+                res.rtm_test_case_key
             FROM test_runs tr
             JOIN test_results res
                 ON tr.id = res.run_db_id
             WHERE COALESCE(res.retry_count, 0) > 0
-            ORDER BY res.retry_count DESC
+            ORDER BY
+                tr.created_at DESC,
+                tr.id DESC,
+                res.id DESC
         """).fetchall()
 
-        retry_candidates = [
-            {
-                "project": row["project"],
+        retry_groups = {}
+
+        for row in retry_rows:
+
+            test_key = (
+                row["project"],
+                row["framework"],
+                row["test_id"] or row["name"]
+            )
+
+            if test_key not in retry_groups:
+                retry_groups[test_key] = {
+                    "project": row["project"],
+                    "framework": row["framework"],
+                    "test_id": row["test_id"],
+                    "test_name": row["name"],
+
+                    # Latest execution details
+                    "run_id": row["run_id"],
+                    "status": row["status"],
+                    "duration_ms": row["duration_ms"],
+                    "retry_count": row["retry_count"],
+                    "failure_category": row["failure_category"],
+                    "rtm_test_case_key": row["rtm_test_case_key"],
+                    "created_at": row["created_at"],
+
+                    # Aggregated execution details
+                    "execution_count": 0,
+                    "total_retry_count": 0,
+                    "execution_history": []
+                }
+
+            candidate = retry_groups[test_key]
+
+            candidate["execution_count"] += 1
+            candidate["total_retry_count"] += (
+                row["retry_count"] or 0
+            )
+
+            candidate["execution_history"].append({
                 "run_id": row["run_id"],
-                "framework": row["framework"],
-                "test_id": row["test_id"],
-                "test_name": row["name"],
                 "status": row["status"],
+                "duration_ms": row["duration_ms"],
                 "retry_count": row["retry_count"],
-                "failure_category": row["failure_category"]
-            }
-            for row in retry_rows
-        ]
+                "created_at": row["created_at"]
+            })
+
+        # Loop completed - convert dictionary into list
+        retry_candidates = list(retry_groups.values())
+
 
         # 6. Frequent failures using existing fingerprint engine
         failure_rows = conn.execute("""
@@ -852,6 +924,7 @@ def get_failure_analytics():
         "frequent_failures": frequent_failures
     }
 
+
 @app.get("/api/root-cause-intelligence")
 def get_root_cause_intelligence(
     project: str | None = None,
@@ -896,13 +969,22 @@ def get_root_cause_intelligence(
     incomplete_failures = 0
 
     for row in rows:
+
         analysis = analyze_failure(
             error_message=row["error_message"],
             stack_trace=row["stack_trace"],
             framework=row["framework"]
         )
 
-        category = analysis["failure_category"]
+        category = analysis.get(
+            "failure_category",
+            "unknown"
+        )
+
+        # Count every failure, including incomplete failures.
+        category_counts[category] = (
+            category_counts.get(category, 0) + 1
+        )
 
         fingerprint_result = generate_failure_fingerprint(
             framework=row["framework"],
@@ -917,11 +999,8 @@ def get_root_cause_intelligence(
 
         fingerprint = fingerprint_result["fingerprint"]
 
-        category_counts[category] = (
-            category_counts.get(category, 0) + 1
-        )
-
         if fingerprint not in root_cause_groups:
+
             root_cause_groups[fingerprint] = {
                 "fingerprint": fingerprint,
                 "failure_category": category,
@@ -932,30 +1011,99 @@ def get_root_cause_intelligence(
                 "recommendation": analysis["recommendation"],
                 "debugging_steps": analysis["debugging_steps"],
                 "framework_insight": analysis["framework_insight"],
-                "normalized_error": fingerprint_result["normalized_error"],
+                "normalized_error": fingerprint_result[
+                    "normalized_error"
+                ],
+
                 "occurrence_count": 0,
+                "affected_tests": [],
+                "runs": [],
+
                 "projects": set(),
                 "frameworks": set(),
-                "affected_tests": [],
-                "runs": []
+
+                # New intelligence fields
+                "affected_test_map": {},
+                "recurrence_by_project": {},
+                "error_examples": [],
+                "first_seen": None,
+                "last_seen": None
             }
 
         group = root_cause_groups[fingerprint]
+
         group["occurrence_count"] += 1
+
         group["projects"].add(row["project"])
         group["frameworks"].add(row["framework"])
 
-        group["affected_tests"].append({
-            "test_id": row["test_id"],
-            "test_name": row["name"]
-        })
+        # Track first and last occurrence.
+        created_at = row["created_at"]
 
+        if created_at:
+            if (
+                group["first_seen"] is None
+                or created_at < group["first_seen"]
+            ):
+                group["first_seen"] = created_at
+
+            if (
+                group["last_seen"] is None
+                or created_at > group["last_seen"]
+            ):
+                group["last_seen"] = created_at
+
+        # Unique affected test identification.
+        test_key = (
+            row["project"],
+            row["framework"],
+            row["test_id"] or row["name"]
+        )
+
+        if test_key not in group["affected_test_map"]:
+            group["affected_test_map"][test_key] = {
+                "test_id": row["test_id"],
+                "test_name": row["name"],
+                "project": row["project"],
+                "framework": row["framework"],
+                "occurrence_count": 0
+            }
+
+        group["affected_test_map"][test_key][
+            "occurrence_count"
+        ] += 1
+
+        # Project-wise recurrence.
+        project_name = row["project"] or "Unknown"
+
+        group["recurrence_by_project"][project_name] = (
+            group["recurrence_by_project"].get(
+                project_name, 0
+            ) + 1
+        )
+
+        # Preserve execution history.
         group["runs"].append({
             "project": row["project"],
             "run_id": row["run_id"],
             "status": row["status"],
             "created_at": row["created_at"]
         })
+
+        # Keep up to 3 representative error examples.
+        if len(group["error_examples"]) < 3:
+            error_example = {
+                "test_id": row["test_id"],
+                "test_name": row["name"],
+                "project": row["project"],
+                "run_id": row["run_id"],
+                "status": row["status"],
+                "error_message": row["error_message"],
+                "stack_trace": row["stack_trace"],
+                "created_at": row["created_at"]
+            }
+
+            group["error_examples"].append(error_example)
 
     severity_order = {
         "high": 0,
@@ -967,8 +1115,35 @@ def get_root_cause_intelligence(
     groups = []
 
     for group in root_cause_groups.values():
-        group["projects"] = sorted(group["projects"])
-        group["frameworks"] = sorted(group["frameworks"])
+
+        # Convert sets into JSON-compatible lists.
+        group["projects"] = sorted(
+            group["projects"],
+            key=lambda value: str(value)
+        )
+
+        group["frameworks"] = sorted(
+            group["frameworks"],
+            key=lambda value: str(value)
+        )
+
+        # Convert unique test map into a list.
+        group["affected_tests"] = list(
+            group["affected_test_map"].values()
+        )
+
+        group["affected_test_count"] = len(
+            group["affected_tests"]
+        )
+
+        # Remove internal processing field.
+        del group["affected_test_map"]
+
+        # Recurrence indicator.
+        group["recurring"] = (
+            group["occurrence_count"] > 1
+        )
+
         groups.append(group)
 
     groups.sort(
@@ -982,13 +1157,22 @@ def get_root_cause_intelligence(
         "total_failures_analyzed": len(rows),
         "analyzed_failure_groups": len(groups),
         "incomplete_failures": incomplete_failures,
+
         "category_distribution": category_counts,
+
         "high_severity_groups": sum(
             1 for group in groups
             if group["severity"] == "high"
         ),
+
+        "recurring_root_cause_groups": sum(
+            1 for group in groups
+            if group["recurring"]
+        ),
+
         "root_cause_groups": groups
     }
+
 
 @app.get("/api/flaky-tests")
 def get_flaky_tests(
@@ -1011,24 +1195,35 @@ def get_flaky_tests(
                 tr.run_id,
                 tr.framework,
                 tr.created_at,
+                res.id AS result_id,
                 res.test_id,
                 res.name,
                 LOWER(TRIM(res.status)) AS status,
-                res.retry_count
+                COALESCE(res.retry_count, 0) AS retry_count
+
             FROM test_runs tr
+
             JOIN test_results res
                 ON tr.id = res.run_db_id
-                        WHERE LOWER(TRIM(res.status))
+
+            WHERE LOWER(TRIM(res.status))
                 IN ('passed', 'failed', 'error', 'timed_out')
+
                 AND (
                     ? IS NULL
                     OR LOWER(TRIM(tr.project)) = LOWER(TRIM(?))
                 )
+
                 AND (
                     ? IS NULL
                     OR LOWER(TRIM(tr.framework)) = LOWER(TRIM(?))
                 )
-            ORDER BY tr.created_at DESC, res.id DESC
+
+            ORDER BY
+                tr.created_at DESC,
+                tr.id DESC,
+                res.id DESC
+
         """, (
             project, project,
             framework, framework
@@ -1038,34 +1233,51 @@ def get_flaky_tests(
 
     for row in rows:
 
-        key = (
+        test_key = (
             row["project"],
             row["framework"],
-            row["test_id"]
+            row["test_id"] or row["name"]
         )
 
-        if key not in test_groups:
-            test_groups[key] = {
+        if test_key not in test_groups:
+
+            test_groups[test_key] = {
                 "project": row["project"],
                 "framework": row["framework"],
                 "test_id": row["test_id"],
                 "test_name": row["name"],
+
                 "total_executions": 0,
                 "passed": 0,
                 "failed": 0,
+                "errors": 0,
+                "timed_out": 0,
+
                 "total_retries": 0,
+
+                "latest_run_id": row["run_id"],
+                "latest_status": row["status"],
+                "latest_execution": row["created_at"],
+
                 "history": []
             }
 
-        group = test_groups[key]
+        group = test_groups[test_key]
 
         group["total_executions"] += 1
         group["total_retries"] += row["retry_count"]
 
         if row["status"] == "passed":
             group["passed"] += 1
-        else:
+
+        elif row["status"] == "failed":
             group["failed"] += 1
+
+        elif row["status"] == "error":
+            group["errors"] += 1
+
+        elif row["status"] == "timed_out":
+            group["timed_out"] += 1
 
         group["history"].append({
             "run_id": row["run_id"],
@@ -1080,23 +1292,37 @@ def get_flaky_tests(
 
         total = group["total_executions"]
         passed = group["passed"]
-        failed = group["failed"]
+
+        unsuccessful = (
+            group["failed"]
+            + group["errors"]
+            + group["timed_out"]
+        )
 
         if total < min_executions:
             continue
 
-        # Both passing and failing outcomes are required.
-        if passed > 0 and failed > 0:
+        group["pass_rate_percentage"] = round(
+            (passed / total) * 100, 2
+        )
 
-            group["flakiness_percentage"] = round(
-                (min(passed, failed) / total) * 200,
-                2
-            )
+        group["failure_rate_percentage"] = round(
+            (unsuccessful / total) * 100, 2
+        )
+
+        group["flakiness_percentage"] = round(
+            (min(passed, unsuccessful) / total) * 200, 2
+        )
+
+        # Both successful and unsuccessful outcomes are required.
+        if passed > 0 and unsuccessful > 0:
 
             group["classification"] = "flaky"
+
             group["recommendation"] = (
                 "Investigate inconsistent test outcomes, "
-                "test data, timing and environment dependencies."
+                "test data, timing, environment dependencies "
+                "and application stability."
             )
 
             flaky_tests.append(group)
@@ -1112,6 +1338,7 @@ def get_flaky_tests(
         "flaky_tests_count": len(flaky_tests),
         "flaky_tests": flaky_tests
     }
+
 
 @app.get("/api/flaky-root-cause-correlation")
 def get_flaky_root_cause_correlation(

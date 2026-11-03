@@ -29,6 +29,9 @@ class NormalizedTestResult(BaseModel):
     stack_trace: str | None = None
 
     rtm_test_case_key: str | None = None
+    source_file: str | None = None
+    line_number: int | None = None
+    column_number: int | None = None
 
 
 class NormalizedTestRun(BaseModel):
@@ -39,3 +42,5 @@ class NormalizedTestRun(BaseModel):
     environment: str = Field(min_length=1)
 
     tests: list[NormalizedTestResult]
+
+

@@ -1,0 +1,6097 @@
+UNIFIED QA PLATFORM - ARCHITECTURE INSPECTION
+
+
+========== .\backend\main.py ==========
+from typing import Literal, Any
+from pathlib import Path
+import sqlite3
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from requirement_intelligence import analyze_requirements
+from rtm_gap_analyzer import analyze_rtm_gaps
+
+
+from failure_analyzer import analyze_failure
+from test_data_intelligence import analyze_test_data
+from failure_fingerprint import generate_failure_fingerprint
+from test_data_generator import (
+    generate_test_data,
+    validate_test_data
+)
+from test_case_generator import generate_test_cases
+
+
+app = FastAPI(title="Unified QA Intelligence Platform")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DB_PATH = Path(__file__).resolve().parent / "qa_platform.db"
+
+
+class TestResult(BaseModel):
+    test_id: str
+    name: str
+    status: Literal[
+        "passed", "failed", "skipped",
+        "timed_out", "error", "flaky", "unknown"
+    ]
+    duration_ms: int = Field(default=0, ge=0)
+    retry_count: int = Field(default=0, ge=0)
+    failure_category: str | None = None
+    error_message: str | None = None
+    stack_trace: str | None = None
+    source_file: str | None = None
+    line_number: int | None = None
+    column_number: int | None = None
+
+    # Optional RTM integration
+    rtm_test_case_key: str | None = None
+
+
+class TestRun(BaseModel):
+    project: str
+    run_id: str
+    framework: str = Field(min_length=1)
+    environment: str
+    tests: list[TestResult]
+class FailureAnalysisRequest(BaseModel):
+    framework: str
+    error_message: str
+    stack_trace: str | None = None
+class TestDataAnalysisRequest(BaseModel):
+    test_data: dict[str, Any]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataGenerationRequest(BaseModel):
+    test_type: Literal["valid", "invalid", "boundary", "random"]
+    count: int = Field(default=5, ge=1, le=100)
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class TestDataValidationRequest(BaseModel):
+    records: list[dict[str, Any]]
+    required_fields: list[str] = Field(default_factory=list)
+    field_rules: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )
+class RequirementAnalysisRequest(BaseModel):
+    requirement_text: str = Field(min_length=1)
+class RequirementCreateRequest(BaseModel):
+    project: str = Field(min_length=1)
+    requirement_key: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str | None = None
+    requirement_type: Literal[
+        "epic", "feature", "user_story",
+        "pbi", "brd", "frd", "other"
+    ] = "user_story"
+    priority: Literal[
+        "low", "medium", "high", "critical"
+    ] = "medium"
+
+class TestCaseGenerationRequest(BaseModel):
+    requirement_text: str = ""
+    acceptance_criteria: str = ""
+    scenario_types: list[str] | None = None
+    max_test_cases: int = 50
+
+class AcceptanceCriteriaCreateRequest(BaseModel):
+    requirement_id: int = Field(gt=0)
+    criterion_key: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+
+class RTMTestCaseCreateRequest(BaseModel):
+    project: str = Field(min_length=1)
+    test_case_key: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    scenario_type: Literal[
+        "positive", "negative", "boundary",
+        "api", "integration", "other"
+    ] = "positive"
+    steps: str | None = None
+    expected_result: str | None = None
+
+
+class RequirementTestCaseMappingRequest(BaseModel):
+    requirement_id: int = Field(gt=0)
+    acceptance_criteria_id: int | None = Field(default=None, gt=0)
+    test_case_id: int = Field(gt=0)
+
+STATUSES = [
+    "passed", "failed", "skipped",
+    "timed_out", "error", "flaky", "unknown"
+]
+
+
+def get_connection():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+
+    # Enable foreign key constraints
+    conn.execute("PRAGMA foreign_keys = ON")
+
+    return conn
+
+
+def initialize_database():
+    with get_connection() as conn:
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS test_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                framework TEXT NOT NULL,
+                environment TEXT NOT NULL,
+                total_tests INTEGER NOT NULL,
+                total_duration_ms INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, run_id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS test_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_db_id INTEGER NOT NULL,
+                test_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                retry_count INTEGER NOT NULL,
+                failure_category TEXT,
+                FOREIGN KEY(run_db_id)
+                    REFERENCES test_runs(id)
+                    ON DELETE CASCADE
+            )
+        """)
+         # RTM Module: Requirements
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS requirements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                requirement_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT,
+                requirement_type TEXT NOT NULL DEFAULT 'user_story',
+                priority TEXT NOT NULL DEFAULT 'medium',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, requirement_key)
+            )
+        """)
+
+        # RTM Module: Acceptance Criteria
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS acceptance_criteria (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requirement_id INTEGER NOT NULL,
+                criterion_key TEXT NOT NULL,
+                description TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(requirement_id)
+                    REFERENCES requirements(id)
+                    ON DELETE CASCADE,
+                UNIQUE(requirement_id, criterion_key)
+            )
+        """)
+
+        # RTM Module: Test Cases
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS rtm_test_cases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                test_case_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                scenario_type TEXT NOT NULL DEFAULT 'positive',
+                steps TEXT,
+                expected_result TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(project, test_case_key)
+            )
+        """)
+
+        # RTM Module: Requirement-to-Test Case Mapping
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS requirement_test_case_map (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requirement_id INTEGER NOT NULL,
+                acceptance_criteria_id INTEGER,
+                test_case_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(requirement_id)
+                    REFERENCES requirements(id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(acceptance_criteria_id)
+                    REFERENCES acceptance_criteria(id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(test_case_id)
+                    REFERENCES rtm_test_cases(id)
+                    ON DELETE CASCADE,
+                UNIQUE(requirement_id, acceptance_criteria_id, test_case_id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_rtm_requirements_project
+            ON requirements(project)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_rtm_test_cases_project
+            ON rtm_test_cases(project)
+        """)
+
+        existing_columns = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(test_results)"
+            ).fetchall()
+        }
+
+        if "error_message" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN error_message TEXT
+            """)
+
+        if "stack_trace" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN stack_trace TEXT
+            """)
+        if "rtm_test_case_key" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN rtm_test_case_key TEXT
+            """)
+
+        if "source_file" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN source_file TEXT
+            """)
+
+        if "line_number" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN line_number INTEGER
+            """)
+
+        if "column_number" not in existing_columns:
+            conn.execute("""
+                ALTER TABLE test_results
+                ADD COLUMN column_number INTEGER
+            """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_test_results_rtm_key
+            ON test_results(rtm_test_case_key)
+        """)
+
+
+initialize_database()
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
+
+
+@app.post("/api/test-runs")
+def ingest_test_run(run: TestRun):
+
+    counts = {
+        status: sum(
+            1 for test in run.tests
+            if test.status == status
+        )
+        for status in STATUSES
+    }
+
+    total_duration = sum(
+        test.duration_ms for test in run.tests
+    )
+
+    try:
+        with get_connection() as conn:
+
+             # Validate RTM test case references when provided
+            for test in run.tests:
+
+                if test.rtm_test_case_key:
+                    rtm_test_case = conn.execute("""
+                        SELECT id
+                        FROM rtm_test_cases
+                        WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                        AND LOWER(TRIM(test_case_key)) =
+                            LOWER(TRIM(?))
+                    """, (
+                        run.project.strip(),
+                        test.rtm_test_case_key.strip()
+                    )).fetchone()
+
+                    if not rtm_test_case:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                f"RTM test case "
+                                f"'{test.rtm_test_case_key}' "
+                                f"does not exist in project "
+                                f"'{run.project}'."
+                            )
+                        )
+            cursor = conn.execute("""
+            
+                INSERT INTO test_runs (
+                    project, run_id, framework, environment,
+                    total_tests, total_duration_ms
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                run.project,
+                run.run_id,
+                run.framework,
+                run.environment,
+                len(run.tests),
+                total_duration
+            ))
+
+            run_db_id = cursor.lastrowid
+
+            conn.executemany("""
+                INSERT INTO test_results (
+                    run_db_id, test_id, name, status,
+                    duration_ms, retry_count, failure_category,
+                    error_message, stack_trace,
+                    source_file, line_number, column_number,
+                    rtm_test_case_key
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [
+                (
+                    run_db_id,
+                    test.test_id,
+                    test.name,
+                    test.status,
+                    test.duration_ms,
+                    test.retry_count,
+                    test.failure_category,
+                    test.error_message,
+                    test.stack_trace,
+                    test.source_file,
+                    test.line_number,
+                    test.column_number,
+                    test.rtm_test_case_key
+                )
+                for test in run.tests
+            ])
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="This run_id already exists for this project."
+        )
+
+    return {
+        "message": "Test run saved successfully",
+        "run_id": run.run_id,
+        "framework": run.framework,
+        "total_tests": len(run.tests),
+        "results": counts,
+        "total_duration_ms": total_duration
+    }
+
+
+# Updated endpoint: includes individual status counts
+@app.get("/api/test-runs")
+def get_test_runs():
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                tr.environment,
+                tr.total_tests,
+                tr.total_duration_ms,
+                tr.created_at,
+
+                COUNT(res.id) AS result_count,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'passed'
+                    THEN 1 ELSE 0 END) AS passed,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) IN ('failed', 'timed_out', 'error')
+                    THEN 1 ELSE 0 END) AS failed,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'skipped'
+                    THEN 1 ELSE 0 END) AS skipped,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'flaky'
+                    THEN 1 ELSE 0 END) AS flaky,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'timed_out'
+                    THEN 1 ELSE 0 END) AS timed_out,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'error'
+                    THEN 1 ELSE 0 END) AS error,
+
+                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'unknown'
+                    THEN 1 ELSE 0 END) AS unknown
+
+            FROM test_runs tr
+            LEFT JOIN test_results res
+                ON tr.id = res.run_db_id
+            GROUP BY tr.id
+            ORDER BY tr.id DESC
+        """).fetchall()
+
+    return {"test_runs": [dict(row) for row in rows]}
+
+
+@app.get("/api/test-runs/{project}/{run_id}/tests")
+def get_run_tests(project: str, run_id: str):
+
+    with get_connection() as conn:
+        
+        run = conn.execute("""
+            SELECT id FROM test_runs
+            WHERE project = ? AND run_id = ?
+        """, (project, run_id)).fetchone()
+
+        if run is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Test run not found"
+            )
+
+        rows = conn.execute("""
+                    SELECT
+                        test_id,
+                        name,
+                        status,
+                        duration_ms,
+                        retry_count,
+                        failure_category,
+                        error_message,
+                        stack_trace,
+                        source_file,
+                        line_number,
+                        column_number,
+                        rtm_test_case_key
+                    FROM test_results
+                    WHERE run_db_id = ?
+                    ORDER BY id
+                """, (run["id"],)).fetchall()
+
+        return {
+                "run_id": run_id,
+                "tests": [dict(row) for row in rows]
+            }
+
+
+@app.get("/api/summary")
+def get_test_summary():
+
+    with get_connection() as conn:
+
+        total_runs = conn.execute(
+            "SELECT COUNT(*) FROM test_runs"
+        ).fetchone()[0]
+
+        rows = conn.execute("""
+            SELECT LOWER(TRIM(status)), COUNT(*)
+            FROM test_results
+            GROUP BY LOWER(TRIM(status))
+        """).fetchall()
+
+    status_counts = dict(rows)
+
+    passed = status_counts.get("passed", 0)
+
+    failed = (
+        status_counts.get("failed", 0)
+        + status_counts.get("timed_out", 0)
+        + status_counts.get("timeout", 0)
+        + status_counts.get("timed out", 0)
+        + status_counts.get("error", 0)
+    )
+
+    skipped = status_counts.get("skipped", 0)
+    flaky = status_counts.get("flaky", 0)
+    unknown = status_counts.get("unknown", 0)
+
+    total_tests = sum(status_counts.values())
+
+    pass_percentage = (
+        round((passed / total_tests) * 100, 2)
+        if total_tests > 0
+        else 0
+    )
+
+    return {
+        "total_runs": total_runs,
+        "total_tests": total_tests,
+        "passed": passed,
+        "failed": failed,
+        "skipped": skipped,
+        "flaky": flaky,
+        "unknown": unknown,
+        "pass_percentage": pass_percentage,
+    }
+@app.post("/api/analyze-failure")
+def analyze_test_failure(request: FailureAnalysisRequest):
+
+    result = analyze_failure(
+        error_message=request.error_message,
+        stack_trace=request.stack_trace,
+        framework=request.framework
+    )
+
+    return result
+
+@app.get("/api/test-runs/{project}/{run_id}/analysis")
+def analyze_test_run(project: str, run_id: str):
+
+    with get_connection() as conn:
+
+        run = conn.execute("""
+            SELECT id, project, run_id, framework
+            FROM test_runs
+            WHERE project = ? AND run_id = ?
+        """, (project, run_id)).fetchone()
+
+        if run is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Test run not found"
+            )
+
+        rows = conn.execute("""
+            SELECT test_id, name, status,
+                   error_message, stack_trace
+            FROM test_results
+            WHERE run_db_id = ?
+            AND status IN ('failed', 'timed_out', 'error', 'flaky')
+            ORDER BY id
+        """, (run["id"],)).fetchall()
+
+    analyses = []
+
+    for test in rows:
+
+        analysis = analyze_failure(
+            error_message=test["error_message"],
+            stack_trace=test["stack_trace"],
+            framework=run["framework"]
+        )
+
+        analyses.append({
+            "test_id": test["test_id"],
+            "test_name": test["name"],
+            "status": test["status"],
+            **analysis
+        })
+
+    return {
+        "project": run["project"],
+        "run_id": run["run_id"],
+        "framework": run["framework"],
+        "total_failures": len(analyses),
+        "analyses": analyses
+    }
+
+@app.get("/api/failure-groups")
+def get_failure_groups():
+
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                res.test_id,
+                res.name,
+                res.status,
+                res.failure_category,
+                res.error_message,
+                res.stack_trace
+            FROM test_runs tr
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+            WHERE LOWER(TRIM(res.status))
+                IN ('failed', 'error', 'timed_out', 'flaky')
+            ORDER BY tr.id DESC
+        """).fetchall()
+
+    groups = {}
+    incomplete_failures = []
+
+    for row in rows:
+
+        fingerprint_result = generate_failure_fingerprint(
+            framework=row["framework"],
+            failure_category=row["failure_category"],
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"]
+        )
+
+        if fingerprint_result is None:
+            incomplete_failures.append({
+                "project": row["project"],
+                "run_id": row["run_id"],
+                "test_id": row["test_id"],
+                "test_name": row["name"],
+                "status": row["status"],
+                "reason": "Error details are missing"
+            })
+            continue
+
+        fingerprint = fingerprint_result["fingerprint"]
+
+        if fingerprint not in groups:
+            groups[fingerprint] = {
+                "fingerprint": fingerprint,
+                "framework": row["framework"],
+                "failure_category": row["failure_category"],
+                "normalized_error": fingerprint_result["normalized_error"],
+                "occurrence_count": 0,
+                "runs": []
+            }
+
+        groups[fingerprint]["occurrence_count"] += 1
+
+        groups[fingerprint]["runs"].append({
+            "project": row["project"],
+            "run_id": row["run_id"],
+            "test_id": row["test_id"],
+            "test_name": row["name"],
+            "status": row["status"]
+        })
+
+    duplicate_groups = [
+        group for group in groups.values()
+        if group["occurrence_count"] > 1
+    ]
+
+    return {
+        "total_failure_records": len(rows),
+        "unique_failure_groups": len(groups),
+        "duplicate_groups_count": len(duplicate_groups),
+        "duplicate_groups": duplicate_groups,
+        "incomplete_failures_count": len(incomplete_failures),
+        "incomplete_failures": incomplete_failures
+    }
+
+@app.get("/api/failure-analytics")
+def get_failure_analytics():
+
+    with get_connection() as conn:
+
+        # 1. Overall test status distribution
+        status_rows = conn.execute("""
+            SELECT LOWER(TRIM(status)) AS status,
+                   COUNT(*) AS total
+            FROM test_results
+            GROUP BY LOWER(TRIM(status))
+        """).fetchall()
+
+        status_distribution = {
+            row["status"]: row["total"]
+            for row in status_rows
+        }
+
+        # 2. Failure category distribution
+        category_rows = conn.execute("""
+            SELECT
+                COALESCE(NULLIF(TRIM(failure_category), ''), 'unknown')
+                    AS category,
+                COUNT(*) AS total
+            FROM test_results
+            WHERE LOWER(TRIM(status))
+                IN ('failed', 'error', 'timed_out', 'flaky')
+            GROUP BY category
+            ORDER BY total DESC
+        """).fetchall()
+
+        category_distribution = [
+            {
+                "category": row["category"],
+                "total": row["total"]
+            }
+            for row in category_rows
+        ]
+
+        # 3. Framework-wise failure distribution
+        framework_rows = conn.execute("""
+            SELECT
+                tr.framework,
+                COUNT(*) AS total
+            FROM test_runs tr
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+            WHERE LOWER(TRIM(res.status))
+                IN ('failed', 'error', 'timed_out', 'flaky')
+            GROUP BY tr.framework
+            ORDER BY total DESC
+        """).fetchall()
+
+        framework_distribution = [
+            {
+                "framework": row["framework"],
+                "total": row["total"]
+            }
+            for row in framework_rows
+        ]
+
+        # 4. Daily failure trends
+        trend_rows = conn.execute("""
+            SELECT
+                DATE(tr.created_at) AS run_date,
+                COUNT(*) AS total_failures
+            FROM test_runs tr
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+            WHERE LOWER(TRIM(res.status))
+                IN ('failed', 'error', 'timed_out', 'flaky')
+            GROUP BY DATE(tr.created_at)
+            ORDER BY run_date ASC
+        """).fetchall()
+
+        failure_trends = [
+            {
+                "date": row["run_date"],
+                "total_failures": row["total_failures"]
+            }
+            for row in trend_rows
+        ]
+
+        
+              # 5. Retry candidates - grouped by unique test
+        retry_rows = conn.execute("""
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                tr.created_at,
+                res.id AS result_id,
+                res.test_id,
+                res.name,
+                res.status,
+                res.duration_ms,
+                res.retry_count,
+                res.failure_category,
+                res.rtm_test_case_key
+            FROM test_runs tr
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+            WHERE COALESCE(res.retry_count, 0) > 0
+            ORDER BY
+                tr.created_at DESC,
+                tr.id DESC,
+                res.id DESC
+        """).fetchall()
+
+        retry_groups = {}
+
+        for row in retry_rows:
+
+            test_key = (
+                row["project"],
+                row["framework"],
+                row["test_id"] or row["name"]
+            )
+
+            if test_key not in retry_groups:
+                retry_groups[test_key] = {
+                    "project": row["project"],
+                    "framework": row["framework"],
+                    "test_id": row["test_id"],
+                    "test_name": row["name"],
+
+                    # Latest execution details
+                    "run_id": row["run_id"],
+                    "status": row["status"],
+                    "duration_ms": row["duration_ms"],
+                    "retry_count": row["retry_count"],
+                    "failure_category": row["failure_category"],
+                    "rtm_test_case_key": row["rtm_test_case_key"],
+                    "created_at": row["created_at"],
+
+                    # Aggregated execution details
+                    "execution_count": 0,
+                    "total_retry_count": 0,
+                    "execution_history": []
+                }
+
+            candidate = retry_groups[test_key]
+
+            candidate["execution_count"] += 1
+            candidate["total_retry_count"] += (
+                row["retry_count"] or 0
+            )
+
+            candidate["execution_history"].append({
+                "run_id": row["run_id"],
+                "status": row["status"],
+                "duration_ms": row["duration_ms"],
+                "retry_count": row["retry_count"],
+                "created_at": row["created_at"]
+            })
+
+        # Loop completed - convert dictionary into list
+        retry_candidates = list(retry_groups.values())
+
+
+        # 6. Frequent failures using existing fingerprint engine
+        failure_rows = conn.execute("""
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                res.test_id,
+                res.name,
+                res.status,
+                res.failure_category,
+                res.error_message,
+                res.stack_trace
+            FROM test_runs tr
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+            WHERE LOWER(TRIM(res.status))
+                IN ('failed', 'error', 'timed_out', 'flaky')
+            ORDER BY tr.id DESC
+        """).fetchall()
+
+    failure_groups = {}
+
+    for row in failure_rows:
+
+        result = generate_failure_fingerprint(
+            framework=row["framework"],
+            failure_category=row["failure_category"],
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"]
+        )
+
+        if result is None:
+            continue
+
+        fingerprint = result["fingerprint"]
+
+        if fingerprint not in failure_groups:
+            failure_groups[fingerprint] = {
+                "fingerprint": fingerprint,
+                "framework": row["framework"],
+                "category": row["failure_category"] or "unknown",
+                "error": result["normalized_error"],
+                "occurrence_count": 0,
+                "tests": []
+            }
+
+        failure_groups[fingerprint]["occurrence_count"] += 1
+
+        failure_groups[fingerprint]["tests"].append({
+            "project": row["project"],
+            "run_id": row["run_id"],
+            "test_id": row["test_id"],
+            "test_name": row["name"]
+        })
+
+    frequent_failures = sorted(
+        failure_groups.values(),
+        key=lambda item: item["occurrence_count"],
+        reverse=True
+    )
+
+    return {
+        "status_distribution": status_distribution,
+        "category_distribution": category_distribution,
+        "framework_distribution": framework_distribution,
+        "failure_trends": failure_trends,
+        "retry_candidates_count": len(retry_candidates),
+        "retry_candidates": retry_candidates,
+        "frequent_failures": frequent_failures
+    }
+
+
+@app.get("/api/root-cause-intelligence")
+def get_root_cause_intelligence(
+    project: str | None = None,
+    framework: str | None = None
+):
+    query = """
+        SELECT
+            tr.project,
+            tr.run_id,
+            tr.framework,
+            tr.created_at,
+            res.test_id,
+            res.name,
+            res.status,
+            res.failure_category,
+            res.error_message,
+            res.stack_trace
+        FROM test_runs tr
+        JOIN test_results res
+            ON tr.id = res.run_db_id
+        WHERE LOWER(TRIM(res.status))
+            IN ('failed', 'error', 'timed_out', 'flaky')
+    """
+
+    params = []
+
+    if project:
+        query += " AND LOWER(TRIM(tr.project)) = LOWER(TRIM(?))"
+        params.append(project)
+
+    if framework:
+        query += " AND LOWER(TRIM(tr.framework)) = LOWER(TRIM(?))"
+        params.append(framework)
+
+    query += " ORDER BY tr.created_at DESC, res.id DESC"
+
+    with get_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+
+    root_cause_groups = {}
+    category_counts = {}
+    incomplete_failures = 0
+
+    for row in rows:
+
+        analysis = analyze_failure(
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"],
+            framework=row["framework"]
+        )
+
+        category = analysis.get(
+            "failure_category",
+            "unknown"
+        )
+
+        # Count every failure, including incomplete failures.
+        category_counts[category] = (
+            category_counts.get(category, 0) + 1
+        )
+
+        fingerprint_result = generate_failure_fingerprint(
+            framework=row["framework"],
+            failure_category=category,
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"]
+        )
+
+        if fingerprint_result is None:
+            incomplete_failures += 1
+            continue
+
+        fingerprint = fingerprint_result["fingerprint"]
+
+        if fingerprint not in root_cause_groups:
+
+            root_cause_groups[fingerprint] = {
+                "fingerprint": fingerprint,
+                "failure_category": category,
+                "probable_cause": analysis["probable_cause"],
+                "root_cause": analysis["root_cause"],
+                "severity": analysis["severity"],
+                "confidence": analysis["confidence"],
+                "recommendation": analysis["recommendation"],
+                "debugging_steps": analysis["debugging_steps"],
+                "framework_insight": analysis["framework_insight"],
+                "normalized_error": fingerprint_result[
+                    "normalized_error"
+                ],
+
+                "occurrence_count": 0,
+                "affected_tests": [],
+                "runs": [],
+
+                "projects": set(),
+                "frameworks": set(),
+
+                # New intelligence fields
+                "affected_test_map": {},
+                "recurrence_by_project": {},
+                "error_examples": [],
+                "first_seen": None,
+                "last_seen": None
+            }
+
+        group = root_cause_groups[fingerprint]
+
+        group["occurrence_count"] += 1
+
+        group["projects"].add(row["project"])
+        group["frameworks"].add(row["framework"])
+
+        # Track first and last occurrence.
+        created_at = row["created_at"]
+
+        if created_at:
+            if (
+                group["first_seen"] is None
+                or created_at < group["first_seen"]
+            ):
+                group["first_seen"] = created_at
+
+            if (
+                group["last_seen"] is None
+                or created_at > group["last_seen"]
+            ):
+                group["last_seen"] = created_at
+
+        # Unique affected test identification.
+        test_key = (
+            row["project"],
+            row["framework"],
+            row["test_id"] or row["name"]
+        )
+
+        if test_key not in group["affected_test_map"]:
+            group["affected_test_map"][test_key] = {
+                "test_id": row["test_id"],
+                "test_name": row["name"],
+                "project": row["project"],
+                "framework": row["framework"],
+                "occurrence_count": 0
+            }
+
+        group["affected_test_map"][test_key][
+            "occurrence_count"
+        ] += 1
+
+        # Project-wise recurrence.
+        project_name = row["project"] or "Unknown"
+
+        group["recurrence_by_project"][project_name] = (
+            group["recurrence_by_project"].get(
+                project_name, 0
+            ) + 1
+        )
+
+        # Preserve execution history.
+        group["runs"].append({
+            "project": row["project"],
+            "run_id": row["run_id"],
+            "status": row["status"],
+            "created_at": row["created_at"]
+        })
+
+        # Keep up to 3 representative error examples.
+        if len(group["error_examples"]) < 3:
+            error_example = {
+                "test_id": row["test_id"],
+                "test_name": row["name"],
+                "project": row["project"],
+                "run_id": row["run_id"],
+                "status": row["status"],
+                "error_message": row["error_message"],
+                "stack_trace": row["stack_trace"],
+                "created_at": row["created_at"]
+            }
+
+            group["error_examples"].append(error_example)
+
+    severity_order = {
+        "high": 0,
+        "medium": 1,
+        "low": 2,
+        "unknown": 3
+    }
+
+    groups = []
+
+    for group in root_cause_groups.values():
+
+        # Convert sets into JSON-compatible lists.
+        group["projects"] = sorted(
+            group["projects"],
+            key=lambda value: str(value)
+        )
+
+        group["frameworks"] = sorted(
+            group["frameworks"],
+            key=lambda value: str(value)
+        )
+
+        # Convert unique test map into a list.
+        group["affected_tests"] = list(
+            group["affected_test_map"].values()
+        )
+
+        group["affected_test_count"] = len(
+            group["affected_tests"]
+        )
+
+        # Remove internal processing field.
+        del group["affected_test_map"]
+
+        # Recurrence indicator.
+        group["recurring"] = (
+            group["occurrence_count"] > 1
+        )
+
+        groups.append(group)
+
+    groups.sort(
+        key=lambda item: (
+            severity_order.get(item["severity"], 3),
+            -item["occurrence_count"]
+        )
+    )
+
+    return {
+        "total_failures_analyzed": len(rows),
+        "analyzed_failure_groups": len(groups),
+        "incomplete_failures": incomplete_failures,
+
+        "category_distribution": category_counts,
+
+        "high_severity_groups": sum(
+            1 for group in groups
+            if group["severity"] == "high"
+        ),
+
+        "recurring_root_cause_groups": sum(
+            1 for group in groups
+            if group["recurring"]
+        ),
+
+        "root_cause_groups": groups
+    }
+
+
+@app.get("/api/flaky-tests")
+def get_flaky_tests(
+    min_executions: int = 2,
+    project: str | None = None,
+    framework: str | None = None
+):
+
+    if min_executions < 2 or min_executions > 100:
+        raise HTTPException(
+            status_code=400,
+            detail="min_executions must be between 2 and 100"
+        )
+
+    with get_connection() as conn:
+
+        rows = conn.execute("""
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                tr.created_at,
+                res.id AS result_id,
+                res.test_id,
+                res.name,
+                LOWER(TRIM(res.status)) AS status,
+                COALESCE(res.retry_count, 0) AS retry_count
+
+            FROM test_runs tr
+
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+
+            WHERE LOWER(TRIM(res.status))
+                IN ('passed', 'failed', 'error', 'timed_out')
+
+                AND (
+                    ? IS NULL
+                    OR LOWER(TRIM(tr.project)) = LOWER(TRIM(?))
+                )
+
+                AND (
+                    ? IS NULL
+                    OR LOWER(TRIM(tr.framework)) = LOWER(TRIM(?))
+                )
+
+            ORDER BY
+                tr.created_at DESC,
+                tr.id DESC,
+                res.id DESC
+
+        """, (
+            project, project,
+            framework, framework
+        )).fetchall()
+
+    test_groups = {}
+
+    for row in rows:
+
+        test_key = (
+            row["project"],
+            row["framework"],
+            row["test_id"] or row["name"]
+        )
+
+        if test_key not in test_groups:
+
+            test_groups[test_key] = {
+                "project": row["project"],
+                "framework": row["framework"],
+                "test_id": row["test_id"],
+                "test_name": row["name"],
+
+                "total_executions": 0,
+                "passed": 0,
+                "failed": 0,
+                "errors": 0,
+                "timed_out": 0,
+
+                "total_retries": 0,
+
+                "latest_run_id": row["run_id"],
+                "latest_status": row["status"],
+                "latest_execution": row["created_at"],
+
+                "history": []
+            }
+
+        group = test_groups[test_key]
+
+        group["total_executions"] += 1
+        group["total_retries"] += row["retry_count"]
+
+        if row["status"] == "passed":
+            group["passed"] += 1
+
+        elif row["status"] == "failed":
+            group["failed"] += 1
+
+        elif row["status"] == "error":
+            group["errors"] += 1
+
+        elif row["status"] == "timed_out":
+            group["timed_out"] += 1
+
+        group["history"].append({
+            "run_id": row["run_id"],
+            "status": row["status"],
+            "retry_count": row["retry_count"],
+            "created_at": row["created_at"]
+        })
+
+    flaky_tests = []
+
+    for group in test_groups.values():
+
+        total = group["total_executions"]
+        passed = group["passed"]
+
+        unsuccessful = (
+            group["failed"]
+            + group["errors"]
+            + group["timed_out"]
+        )
+
+        if total < min_executions:
+            continue
+
+        group["pass_rate_percentage"] = round(
+            (passed / total) * 100, 2
+        )
+
+        group["failure_rate_percentage"] = round(
+            (unsuccessful / total) * 100, 2
+        )
+
+        group["flakiness_percentage"] = round(
+            (min(passed, unsuccessful) / total) * 200, 2
+        )
+
+        # Both successful and unsuccessful outcomes are required.
+        if passed > 0 and unsuccessful > 0:
+
+            group["classification"] = "flaky"
+
+            group["recommendation"] = (
+                "Investigate inconsistent test outcomes, "
+                "test data, timing, environment dependencies "
+                "and application stability."
+            )
+
+            flaky_tests.append(group)
+
+    flaky_tests.sort(
+        key=lambda item: item["flakiness_percentage"],
+        reverse=True
+    )
+
+    return {
+        "total_test_groups_analyzed": len(test_groups),
+        "minimum_executions_required": min_executions,
+        "flaky_tests_count": len(flaky_tests),
+        "flaky_tests": flaky_tests
+    }
+
+
+@app.get("/api/flaky-root-cause-correlation")
+def get_flaky_root_cause_correlation(
+    min_executions: int = 2,
+    project: str | None = None,
+    framework: str | None = None
+):
+    # Get existing flaky test analysis
+    flaky_result = get_flaky_tests(
+        min_executions=min_executions,
+        project=project,
+        framework=framework
+    )
+
+    flaky_tests = flaky_result["flaky_tests"]
+
+    if not flaky_tests:
+        return {
+            "total_flaky_tests": 0,
+            "correlated_tests_count": 0,
+            "incomplete_failures": 0,
+            "flaky_tests": []
+        }
+
+    # Fetch failed execution details
+    query = """
+        SELECT
+            tr.project,
+            tr.run_id,
+            tr.framework,
+            tr.created_at,
+            res.test_id,
+            res.name,
+            LOWER(TRIM(res.status)) AS status,
+            res.error_message,
+            res.stack_trace
+        FROM test_runs tr
+        JOIN test_results res
+            ON tr.id = res.run_db_id
+        WHERE LOWER(TRIM(res.status))
+            IN ('failed', 'error', 'timed_out', 'flaky')
+    """
+
+    params = []
+
+    if project:
+        query += " AND LOWER(TRIM(tr.project)) = LOWER(TRIM(?))"
+        params.append(project)
+
+    if framework:
+        query += " AND LOWER(TRIM(tr.framework)) = LOWER(TRIM(?))"
+        params.append(framework)
+
+    query += " ORDER BY tr.created_at DESC, res.id DESC"
+
+    with get_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+
+    # Group failure analysis by test identity
+    failure_lookup = {}
+    incomplete_failures = 0
+
+    for row in rows:
+
+        key = (
+            row["project"],
+            row["framework"].lower(),
+            row["test_id"]
+        )
+
+        analysis = analyze_failure(
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"],
+            framework=row["framework"]
+        )
+
+        fingerprint_result = generate_failure_fingerprint(
+            framework=row["framework"],
+            failure_category=analysis["failure_category"],
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"]
+        )
+
+        if fingerprint_result is None:
+            incomplete_failures += 1
+            continue
+
+        failure_detail = {
+            "run_id": row["run_id"],
+            "status": row["status"],
+            "created_at": row["created_at"],
+            "fingerprint": fingerprint_result["fingerprint"],
+            "failure_category": analysis["failure_category"],
+            "probable_cause": analysis["probable_cause"],
+            "severity": analysis["severity"],
+            "confidence": analysis["confidence"],
+            "recommendation": analysis["recommendation"],
+            "normalized_error": fingerprint_result["normalized_error"]
+        }
+
+        failure_lookup.setdefault(key, []).append(failure_detail)
+
+    # Correlate flaky tests with their failed executions
+    correlated_tests_count = 0
+
+    for test in flaky_tests:
+
+        key = (
+            test["project"],
+            test["framework"].lower(),
+            test["test_id"]
+        )
+
+        test["failure_details"] = failure_lookup.get(key, [])
+
+        if test["failure_details"]:
+            correlated_tests_count += 1
+
+    return {
+        "total_flaky_tests": len(flaky_tests),
+        "correlated_tests_count": correlated_tests_count,
+        "incomplete_failures": incomplete_failures,
+        "flaky_tests": flaky_tests
+    }
+
+@app.get("/api/flaky-test-trends")
+def get_flaky_test_trends(
+    min_executions: int = 2,
+    project: str | None = None,
+    framework: str | None = None
+):
+
+    if min_executions < 2 or min_executions > 100:
+        raise HTTPException(
+            status_code=400,
+            detail="min_executions must be between 2 and 100"
+        )
+
+    with get_connection() as conn:
+
+        rows = conn.execute("""
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                tr.created_at,
+                res.test_id,
+                res.name,
+                LOWER(TRIM(res.status)) AS status,
+                res.retry_count,
+                res.id AS result_id
+            FROM test_runs tr
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+            WHERE LOWER(TRIM(res.status))
+                IN ('passed', 'failed', 'error', 'timed_out')
+                AND (
+                    ? IS NULL
+                    OR LOWER(TRIM(tr.project)) = LOWER(TRIM(?))
+                )
+                AND (
+                    ? IS NULL
+                    OR LOWER(TRIM(tr.framework)) = LOWER(TRIM(?))
+                )
+                       ORDER BY
+                tr.created_at ASC,
+                tr.id ASC,
+                res.id ASC
+        """, (
+            project, project,
+            framework, framework
+        )).fetchall()
+
+    test_groups = {}
+
+    for row in rows:
+
+        key = (
+            row["project"],
+            row["framework"],
+            row["test_id"]
+        )
+
+        if key not in test_groups:
+            test_groups[key] = {
+                "project": row["project"],
+                "framework": row["framework"],
+                "test_id": row["test_id"],
+                "test_name": row["name"],
+                "total_executions": 0,
+                "passed": 0,
+                "failed": 0,
+                "trend_points": [],
+                "previous_score": None
+            }
+
+        group = test_groups[key]
+
+        group["total_executions"] += 1
+
+        if row["status"] == "passed":
+            group["passed"] += 1
+        else:
+            group["failed"] += 1
+
+        total = group["total_executions"]
+        passed = group["passed"]
+        failed = group["failed"]
+
+        score = None
+        direction = "insufficient_data"
+
+        # A score requires at least one pass and one failure.
+        if passed > 0 and failed > 0:
+
+            score = round(
+                (min(passed, failed) / total) * 200,
+                2
+            )
+
+            previous_score = group["previous_score"]
+
+            if previous_score is None:
+                direction = "baseline"
+            elif score < previous_score:
+                direction = "improving"
+            elif score > previous_score:
+                direction = "worsening"
+            else:
+                direction = "unchanged"
+
+            group["previous_score"] = score
+
+        group["trend_points"].append({
+            "run_id": row["run_id"],
+            "created_at": row["created_at"],
+            "status": row["status"],
+            "total_executions": total,
+            "passed": passed,
+            "failed": failed,
+            "flakiness_percentage": score,
+            "trend_direction": direction
+        })
+
+    test_trends = []
+
+    for group in test_groups.values():
+
+        total = group["total_executions"]
+
+        if total < min_executions:
+            continue
+
+        if group["passed"] == 0 or group["failed"] == 0:
+            continue
+
+        group["latest_flakiness_percentage"] = (
+            group["previous_score"]
+        )
+
+        valid_directions = [
+            point["trend_direction"]
+            for point in group["trend_points"]
+            if point["trend_direction"] in (
+                "improving",
+                "worsening",
+                "unchanged"
+            )
+        ]
+
+        
+        group["overall_trend"] = (
+            valid_directions[-1]
+            if valid_directions
+            else "baseline"
+        )
+
+        del group["previous_score"]
+
+        test_trends.append(group)
+
+    test_trends.sort(
+        key=lambda item: item["latest_flakiness_percentage"],
+        reverse=True
+    )
+
+    return {
+        "total_test_groups_analyzed": len(test_groups),
+        "minimum_executions_required": min_executions,
+        "tests_with_flaky_history": len(test_trends),
+        "test_trends": test_trends
+    }
+@app.post("/api/test-data/analyze")
+def analyze_test_data_endpoint(
+    request: TestDataAnalysisRequest
+):
+    try:
+        result = analyze_test_data(
+            test_data=request.test_data,
+            required_fields=request.required_fields,
+            field_rules=request.field_rules
+        )
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+@app.post("/api/test-data/generate")
+def generate_test_data_endpoint(
+    request: TestDataGenerationRequest
+):
+    try:
+        return generate_test_data(
+            test_type=request.test_type,
+            count=request.count,
+            required_fields=request.required_fields,
+            field_rules=request.field_rules
+        )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+@app.post("/api/test-data/validate")
+def validate_test_data_endpoint(
+    request: TestDataValidationRequest
+):
+    try:
+        result = validate_test_data(
+            records=request.records,
+            required_fields=request.required_fields,
+            field_rules=request.field_rules
+        )
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+@app.post("/api/requirements/analyze")
+def analyze_requirements_endpoint(
+    request: RequirementAnalysisRequest
+):
+    try:
+        return analyze_requirements(
+            requirement_text=request.requirement_text
+        )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+# =====================================================
+# RTM MODULE - REQUIREMENT MANAGEMENT
+# =====================================================
+
+@app.post("/api/rtm/requirements")
+def create_requirement(request: RequirementCreateRequest):
+
+    try:
+        with get_connection() as conn:
+
+            cursor = conn.execute("""
+                INSERT INTO requirements (
+                    project,
+                    requirement_key,
+                    title,
+                    description,
+                    requirement_type,
+                    priority
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                request.project.strip(),
+                request.requirement_key.strip(),
+                request.title.strip(),
+                request.description,
+                request.requirement_type,
+                request.priority
+            ))
+
+            requirement_id = cursor.lastrowid
+
+            row = conn.execute("""
+                SELECT * FROM requirements
+                WHERE id = ?
+            """, (requirement_id,)).fetchone()
+
+        return {
+            "message": "Requirement created successfully",
+            "requirement": dict(row)
+        }
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Requirement key already exists in this project."
+        )
+
+
+@app.get("/api/rtm/requirements")
+def get_requirements(project: str | None = None):
+
+    with get_connection() as conn:
+
+        if project:
+            rows = conn.execute("""
+                SELECT *
+                FROM requirements
+                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                ORDER BY id DESC
+            """, (project,)).fetchall()
+
+        else:
+            rows = conn.execute("""
+                SELECT *
+                FROM requirements
+                ORDER BY id DESC
+            """).fetchall()
+
+    return {
+        "total_requirements": len(rows),
+        "requirements": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - ACCEPTANCE CRITERIA
+# =====================================================
+
+@app.post("/api/rtm/acceptance-criteria")
+def create_acceptance_criteria(request: AcceptanceCriteriaCreateRequest):
+
+    with get_connection() as conn:
+
+        requirement = conn.execute("""
+            SELECT id
+            FROM requirements
+            WHERE id = ?
+        """, (request.requirement_id,)).fetchone()
+
+        if not requirement:
+            raise HTTPException(
+                status_code=404,
+                detail="Requirement not found."
+            )
+
+        try:
+            cursor = conn.execute("""
+                INSERT INTO acceptance_criteria (
+                    requirement_id,
+                    criterion_key,
+                    description
+                )
+                VALUES (?, ?, ?)
+            """, (
+                request.requirement_id,
+                request.criterion_key.strip(),
+                request.description.strip()
+            ))
+
+            criterion_id = cursor.lastrowid
+
+            row = conn.execute("""
+                SELECT *
+                FROM acceptance_criteria
+                WHERE id = ?
+            """, (criterion_id,)).fetchone()
+
+            return {
+                "message": "Acceptance criteria created successfully",
+                "acceptance_criteria": dict(row)
+            }
+
+        except sqlite3.IntegrityError:
+            raise HTTPException(
+                status_code=409,
+                detail="Acceptance criteria key already exists for this requirement."
+            )
+
+
+@app.get("/api/rtm/acceptance-criteria/{requirement_id}")
+def get_acceptance_criteria(requirement_id: int):
+
+    with get_connection() as conn:
+
+        requirement = conn.execute("""
+            SELECT id
+            FROM requirements
+            WHERE id = ?
+        """, (requirement_id,)).fetchone()
+
+        if not requirement:
+            raise HTTPException(
+                status_code=404,
+                detail="Requirement not found."
+            )
+
+        rows = conn.execute("""
+            SELECT *
+            FROM acceptance_criteria
+            WHERE requirement_id = ?
+            ORDER BY id ASC
+        """, (requirement_id,)).fetchall()
+
+    return {
+        "requirement_id": requirement_id,
+        "total_acceptance_criteria": len(rows),
+        "acceptance_criteria": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - TEST CASE MANAGEMENT
+# =====================================================
+
+@app.post("/api/rtm/test-cases")
+def create_rtm_test_case(request: RTMTestCaseCreateRequest):
+
+    try:
+        with get_connection() as conn:
+
+            cursor = conn.execute("""
+                INSERT INTO rtm_test_cases (
+                    project,
+                    test_case_key,
+                    title,
+                    scenario_type,
+                    steps,
+                    expected_result
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                request.project.strip(),
+                request.test_case_key.strip(),
+                request.title.strip(),
+                request.scenario_type,
+                request.steps,
+                request.expected_result
+            ))
+
+            test_case_id = cursor.lastrowid
+
+            row = conn.execute("""
+                SELECT *
+                FROM rtm_test_cases
+                WHERE id = ?
+            """, (test_case_id,)).fetchone()
+
+        return {
+            "message": "Test case created successfully",
+            "test_case": dict(row)
+        }
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Test case key already exists in this project."
+        )
+
+
+@app.get("/api/rtm/test-cases")
+def get_rtm_test_cases(project: str | None = None):
+
+    with get_connection() as conn:
+
+        if project:
+            rows = conn.execute("""
+                SELECT *
+                FROM rtm_test_cases
+                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                ORDER BY id DESC
+            """, (project,)).fetchall()
+
+        else:
+            rows = conn.execute("""
+                SELECT *
+                FROM rtm_test_cases
+                ORDER BY id DESC
+            """).fetchall()
+
+    return {
+        "total_test_cases": len(rows),
+        "test_cases": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - REQUIREMENT TEST CASE MAPPING
+# =====================================================
+
+@app.post("/api/rtm/mappings")
+def create_requirement_test_case_mapping(
+    request: RequirementTestCaseMappingRequest
+):
+    try:
+        with get_connection() as conn:
+
+            # 1. Validate requirement
+            requirement = conn.execute("""
+                SELECT id, project, requirement_key, title
+                FROM requirements
+                WHERE id = ?
+            """, (request.requirement_id,)).fetchone()
+
+            if not requirement:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Requirement not found."
+                )
+
+            # 2. Validate test case
+            test_case = conn.execute("""
+                SELECT id, project, test_case_key, title
+                FROM rtm_test_cases
+                WHERE id = ?
+            """, (request.test_case_id,)).fetchone()
+
+            if not test_case:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Test case not found."
+                )
+
+            # 3. Ensure both belong to the same project
+            if requirement["project"].strip().lower() != test_case["project"].strip().lower():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Requirement and test case must belong to the same project."
+                )
+
+            # 4. Validate acceptance criteria if provided
+            if request.acceptance_criteria_id is not None:
+
+                criterion = conn.execute("""
+                    SELECT id
+                    FROM acceptance_criteria
+                    WHERE id = ? AND requirement_id = ?
+                """, (
+                    request.acceptance_criteria_id,
+                    request.requirement_id
+                )).fetchone()
+
+                if not criterion:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Acceptance criteria does not belong to this requirement."
+                    )
+
+            # 5. Check duplicate mapping
+            if request.acceptance_criteria_id is None:
+                existing = conn.execute("""
+                    SELECT id
+                    FROM requirement_test_case_map
+                    WHERE requirement_id = ?
+                    AND test_case_id = ?
+                    AND acceptance_criteria_id IS NULL
+                """, (
+                    request.requirement_id,
+                    request.test_case_id
+                )).fetchone()
+
+            else:
+                existing = conn.execute("""
+                    SELECT id
+                    FROM requirement_test_case_map
+                    WHERE requirement_id = ?
+                    AND test_case_id = ?
+                    AND acceptance_criteria_id = ?
+                """, (
+                    request.requirement_id,
+                    request.test_case_id,
+                    request.acceptance_criteria_id
+                )).fetchone()
+
+            if existing:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This test case is already mapped to the requirement and acceptance criteria."
+                )
+
+            # 6. Create mapping
+            cursor = conn.execute("""
+                INSERT INTO requirement_test_case_map (
+                    requirement_id,
+                    acceptance_criteria_id,
+                    test_case_id
+                )
+                VALUES (?, ?, ?)
+            """, (
+                request.requirement_id,
+                request.acceptance_criteria_id,
+                request.test_case_id
+            ))
+
+            mapping_id = cursor.lastrowid
+
+            mapping = conn.execute("""
+                SELECT
+                    m.id,
+                    m.requirement_id,
+                    r.requirement_key,
+                    m.acceptance_criteria_id,
+                    ac.criterion_key,
+                    m.test_case_id,
+                    tc.test_case_key,
+                    m.created_at
+                FROM requirement_test_case_map m
+                JOIN requirements r
+                    ON r.id = m.requirement_id
+                LEFT JOIN acceptance_criteria ac
+                    ON ac.id = m.acceptance_criteria_id
+                JOIN rtm_test_cases tc
+                    ON tc.id = m.test_case_id
+                WHERE m.id = ?
+            """, (mapping_id,)).fetchone()
+
+        return {
+            "message": "Test case mapped to requirement successfully",
+            "mapping": dict(mapping)
+        }
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Unable to create mapping due to a database constraint."
+        )
+
+
+@app.get("/api/rtm/mappings")
+def get_requirement_test_case_mappings(
+    requirement_id: int | None = None
+):
+    with get_connection() as conn:
+
+        query = """
+            SELECT
+                m.id,
+                m.requirement_id,
+                r.requirement_key,
+                r.title AS requirement_title,
+                m.acceptance_criteria_id,
+                ac.criterion_key,
+                m.test_case_id,
+                tc.test_case_key,
+                tc.title AS test_case_title,
+                tc.scenario_type,
+                m.created_at
+            FROM requirement_test_case_map m
+            JOIN requirements r
+                ON r.id = m.requirement_id
+            LEFT JOIN acceptance_criteria ac
+                ON ac.id = m.acceptance_criteria_id
+            JOIN rtm_test_cases tc
+                ON tc.id = m.test_case_id
+        """
+
+        if requirement_id is not None:
+            query += " WHERE m.requirement_id = ?"
+            rows = conn.execute(
+                query + " ORDER BY m.id DESC",
+                (requirement_id,)
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                query + " ORDER BY m.id DESC"
+            ).fetchall()
+
+    return {
+        "total_mappings": len(rows),
+        "mappings": [dict(row) for row in rows]
+    }
+
+# =====================================================
+# RTM MODULE - REQUIREMENT COVERAGE REPORT
+# =====================================================
+
+@app.get("/api/rtm/coverage")
+def get_rtm_coverage(project: str | None = None):
+
+    with get_connection() as conn:
+
+        # 1. Fetch requirements
+        requirement_query = """
+            SELECT *
+            FROM requirements
+        """
+        requirement_params = []
+
+        if project:
+            requirement_query += """
+                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+            """
+            requirement_params.append(project)
+
+        requirement_query += " ORDER BY id"
+
+        requirements = conn.execute(
+            requirement_query,
+            requirement_params
+        ).fetchall()
+
+        # 2. Fetch acceptance criteria and their mapped test cases
+        criteria_query = """
+            SELECT
+                ac.id,
+                ac.requirement_id,
+                ac.criterion_key,
+                ac.description,
+                COUNT(DISTINCT m.test_case_id) AS mapped_test_cases
+            FROM acceptance_criteria ac
+            JOIN requirements r
+                ON r.id = ac.requirement_id
+            LEFT JOIN requirement_test_case_map m
+                ON m.acceptance_criteria_id = ac.id
+            WHERE 1 = 1
+        """
+        criteria_params = []
+
+        if project:
+            criteria_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            criteria_params.append(project)
+
+        criteria_query += """
+            GROUP BY ac.id
+            ORDER BY ac.id
+        """
+
+        criteria_rows = conn.execute(
+            criteria_query,
+            criteria_params
+        ).fetchall()
+
+        # 3. Fetch requirement-level mappings
+        direct_mapping_query = """
+            SELECT
+                m.requirement_id,
+                COUNT(DISTINCT m.test_case_id) AS mapped_test_cases
+            FROM requirement_test_case_map m
+            JOIN requirements r
+                ON r.id = m.requirement_id
+            WHERE m.acceptance_criteria_id IS NULL
+        """
+        direct_mapping_params = []
+
+        if project:
+            direct_mapping_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            direct_mapping_params.append(project)
+
+        direct_mapping_query += """
+            GROUP BY m.requirement_id
+        """
+
+        direct_mapping_rows = conn.execute(
+            direct_mapping_query,
+            direct_mapping_params
+        ).fetchall()
+
+        # 4. Fetch test case statistics
+        test_case_query = """
+            SELECT
+                COUNT(DISTINCT tc.id) AS total_test_cases,
+                COUNT(DISTINCT CASE
+                    WHEN m.test_case_id IS NOT NULL
+                    THEN tc.id
+                END) AS mapped_test_cases
+            FROM rtm_test_cases tc
+            LEFT JOIN requirement_test_case_map m
+                ON m.test_case_id = tc.id
+            WHERE 1 = 1
+        """
+        test_case_params = []
+
+        if project:
+            test_case_query += """
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+            """
+            test_case_params.append(project)
+
+        test_case_stats = conn.execute(
+            test_case_query,
+            test_case_params
+        ).fetchone()
+
+        # 5. Fetch scenario type distribution
+        scenario_query = """
+            SELECT
+                tc.scenario_type,
+                COUNT(DISTINCT tc.id) AS total_test_cases,
+                COUNT(DISTINCT CASE
+                    WHEN m.test_case_id IS NOT NULL
+                    THEN tc.id
+                END) AS mapped_test_cases
+            FROM rtm_test_cases tc
+            LEFT JOIN requirement_test_case_map m
+                ON m.test_case_id = tc.id
+            WHERE 1 = 1
+        """
+        scenario_params = []
+
+        if project:
+            scenario_query += """
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+            """
+            scenario_params.append(project)
+
+        scenario_query += """
+            GROUP BY tc.scenario_type
+            ORDER BY tc.scenario_type
+        """
+
+        scenario_rows = conn.execute(
+            scenario_query,
+            scenario_params
+        ).fetchall()
+
+        # 6. Fetch unmapped test cases
+        unmapped_query = """
+            SELECT
+                tc.id,
+                tc.project,
+                tc.test_case_key,
+                tc.title,
+                tc.scenario_type
+            FROM rtm_test_cases tc
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM requirement_test_case_map m
+                WHERE m.test_case_id = tc.id
+            )
+        """
+        unmapped_params = []
+
+        if project:
+            unmapped_query += """
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+            """
+            unmapped_params.append(project)
+
+        unmapped_rows = conn.execute(
+            unmapped_query,
+            unmapped_params
+        ).fetchall()
+
+    # 7. Organize acceptance criteria by requirement
+    criteria_by_requirement = {}
+
+    for row in criteria_rows:
+        criteria_by_requirement.setdefault(
+            row["requirement_id"], []
+        ).append({
+            "acceptance_criteria_id": row["id"],
+            "criterion_key": row["criterion_key"],
+            "description": row["description"],
+            "mapped_test_cases": row["mapped_test_cases"],
+            "status": (
+                "covered"
+                if row["mapped_test_cases"] > 0
+                else "uncovered"
+            )
+        })
+
+    direct_mapping_by_requirement = {
+        row["requirement_id"]: row["mapped_test_cases"]
+        for row in direct_mapping_rows
+    }
+
+    # 8. Calculate requirement coverage
+    fully_covered = 0
+    partially_covered = 0
+    uncovered = 0
+
+    requirement_details = []
+
+    for requirement in requirements:
+
+        requirement_id = requirement["id"]
+
+        criteria = criteria_by_requirement.get(
+            requirement_id, []
+        )
+
+        total_criteria = len(criteria)
+
+        covered_criteria = sum(
+            1 for item in criteria
+            if item["status"] == "covered"
+        )
+
+        direct_mapped_test_cases = (
+            direct_mapping_by_requirement.get(
+                requirement_id, 0
+            )
+        )
+
+        if total_criteria > 0:
+
+            if covered_criteria == total_criteria:
+                status = "fully_covered"
+                fully_covered += 1
+
+            elif covered_criteria > 0 or direct_mapped_test_cases > 0:
+                status = "partially_covered"
+                partially_covered += 1
+
+            else:
+                status = "uncovered"
+                uncovered += 1
+
+        else:
+
+            if direct_mapped_test_cases > 0:
+                status = "fully_covered"
+                fully_covered += 1
+            else:
+                status = "uncovered"
+                uncovered += 1
+
+        requirement_details.append({
+            "requirement_id": requirement_id,
+            "requirement_key": requirement["requirement_key"],
+            "title": requirement["title"],
+            "project": requirement["project"],
+            "priority": requirement["priority"],
+            "total_acceptance_criteria": total_criteria,
+            "covered_acceptance_criteria": covered_criteria,
+            "uncovered_acceptance_criteria": (
+                total_criteria - covered_criteria
+            ),
+            "direct_mapped_test_cases": direct_mapped_test_cases,
+            "coverage_status": status,
+            "acceptance_criteria": criteria
+        })
+
+    total_requirements = len(requirements)
+
+    coverage_percentage = (
+        round(
+            (fully_covered / total_requirements) * 100,
+            2
+        )
+        if total_requirements > 0
+        else 0
+    )
+
+    total_test_cases = test_case_stats["total_test_cases"] or 0
+    mapped_test_cases = test_case_stats["mapped_test_cases"] or 0
+
+    return {
+        "project": project or "all_projects",
+
+        "summary": {
+            "total_requirements": total_requirements,
+            "fully_covered": fully_covered,
+            "partially_covered": partially_covered,
+            "uncovered": uncovered,
+            "coverage_percentage": coverage_percentage,
+            "coverage_formula": (
+                "Fully covered requirements / "
+                "Total requirements * 100"
+            )
+        },
+
+        "test_case_summary": {
+            "total_test_cases": total_test_cases,
+            "mapped_test_cases": mapped_test_cases,
+            "unmapped_test_cases": len(unmapped_rows)
+        },
+
+        "scenario_type_coverage": [
+            {
+                "scenario_type": row["scenario_type"],
+                "total_test_cases": row["total_test_cases"],
+                "mapped_test_cases": row["mapped_test_cases"]
+            }
+            for row in scenario_rows
+        ],
+
+        "requirements": requirement_details,
+
+        "unmapped_test_cases": [
+            dict(row) for row in unmapped_rows
+        ]
+    }
+
+# =====================================================
+# RTM MODULE - INTELLIGENT GAP ANALYSIS
+# =====================================================
+
+@app.get("/api/rtm/gap-analysis")
+def get_rtm_gap_analysis(project: str | None = None):
+
+    with get_connection() as conn:
+
+        # 1. Fetch requirements
+        requirement_query = """
+            SELECT *
+            FROM requirements
+            WHERE 1 = 1
+        """
+        requirement_params = []
+
+        if project:
+            requirement_query += """
+                AND LOWER(TRIM(project)) = LOWER(TRIM(?))
+            """
+            requirement_params.append(project)
+
+        requirement_query += " ORDER BY id"
+
+        requirements = [
+            dict(row)
+            for row in conn.execute(
+                requirement_query,
+                requirement_params
+            ).fetchall()
+        ]
+
+        # 2. Fetch acceptance criteria
+        criteria_query = """
+            SELECT ac.*
+            FROM acceptance_criteria ac
+            JOIN requirements r
+                ON r.id = ac.requirement_id
+            WHERE 1 = 1
+        """
+        criteria_params = []
+
+        if project:
+            criteria_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            criteria_params.append(project)
+
+        criteria_query += " ORDER BY ac.id"
+
+        acceptance_criteria = [
+            dict(row)
+            for row in conn.execute(
+                criteria_query,
+                criteria_params
+            ).fetchall()
+        ]
+
+        # 3. Fetch test cases
+        test_case_query = """
+            SELECT
+                id,
+                project,
+                test_case_key,
+                title,
+                scenario_type,
+                steps AS description,
+                expected_result
+            FROM rtm_test_cases
+            WHERE 1 = 1
+        """
+        test_case_params = []
+
+        if project:
+            test_case_query += """
+                AND LOWER(TRIM(project)) = LOWER(TRIM(?))
+            """
+            test_case_params.append(project)
+
+        test_case_query += " ORDER BY id"
+
+        test_cases = [
+            dict(row)
+            for row in conn.execute(
+                test_case_query,
+                test_case_params
+            ).fetchall()
+        ]
+
+        # 4. Fetch mappings
+        mapping_query = """
+            SELECT m.*
+            FROM requirement_test_case_map m
+            JOIN requirements r
+                ON r.id = m.requirement_id
+            WHERE 1 = 1
+        """
+        mapping_params = []
+
+        if project:
+            mapping_query += """
+                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+            """
+            mapping_params.append(project)
+
+        mapping_query += " ORDER BY m.id"
+
+        mappings = [
+            dict(row)
+            for row in conn.execute(
+                mapping_query,
+                mapping_params
+            ).fetchall()
+        ]
+
+    # 5. Run RTM Gap Analyzer
+    try:
+        result = analyze_rtm_gaps(
+            requirements=requirements,
+            acceptance_criteria=acceptance_criteria,
+            test_cases=test_cases,
+            mappings=mappings
+        )
+
+        return {
+            "project": project or "all_projects",
+            **result
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"RTM gap analysis failed: {str(error)}"
+        )
+@app.post("/api/test-cases/generate")
+def generate_test_cases_api(request: TestCaseGenerationRequest):
+
+    try:
+        result = generate_test_cases(
+            requirement_text=request.requirement_text,
+            acceptance_criteria=request.acceptance_criteria,
+            scenario_types=request.scenario_types,
+            max_test_cases=request.max_test_cases
+        )
+
+        return result
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc)
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Test case generation failed: {str(exc)}"
+        )
+
+
+========== .\adapters\playwright-ts\reporters\api-reporter.ts ==========
+
+import type {
+  Reporter,
+  TestCase,
+  TestResult as PlaywrightTestResult
+} from "@playwright/test/reporter";
+
+type TestStatus =
+  | "passed"
+  | "failed"
+  | "skipped"
+  | "timed_out"
+  | "error"
+  | "flaky"
+  | "unknown";
+
+interface SavedTest {
+  test_id: string;
+  name: string;
+  status: TestStatus;
+  duration_ms: number;
+  retry_count: number;
+  failure_category: string | null;
+  error_message: string | null;
+  stack_trace: string | null;
+  source_file: string | null;
+  line_number: number | null;
+  column_number: number | null;
+  rtm_test_case_key: string | null;
+}
+
+interface SourceLocation {
+  source_file: string | null;
+  line_number: number | null;
+  column_number: number | null;
+}
+
+function extractSourceLocation(
+  stackTrace: string | null,
+  test: TestCase
+): SourceLocation {
+  // Prefer the actual error location from the stack trace.
+  if (stackTrace) {
+    const locationRegex =
+      /(?:\(|\s)((?:[A-Za-z]:\\|\/).*?\.(?:spec|test)\.[cm]?[jt]sx?):(\d+):(\d+)\)?/i;
+
+    const match = stackTrace.match(locationRegex);
+
+    if (match) {
+      return {
+        source_file: match[1],
+        line_number: Number(match[2]),
+        column_number: Number(match[3])
+      };
+    }
+  }
+
+  // Fallback: use the Playwright test declaration location.
+  return {
+    source_file: test.location?.file ?? null,
+    line_number: test.location?.line ?? null,
+    column_number: test.location?.column ?? null
+  };
+}
+
+export default class ApiReporter implements Reporter {
+  private results = new Map<
+    string,
+    {
+      test: TestCase;
+      result: PlaywrightTestResult;
+    }
+  >();
+
+  onTestEnd(
+    test: TestCase,
+    result: PlaywrightTestResult
+  ): void {
+    // Keep only the latest attempt for each test.
+    this.results.set(test.id, { test, result });
+  }
+
+  async onEnd(): Promise<void> {
+    if (this.results.size === 0) {
+      console.log(
+        "No executed tests found. Skipping QA API submission."
+      );
+      return;
+    }
+
+    const tests: SavedTest[] = [];
+
+    for (const { test, result } of this.results.values()) {
+      let status: TestStatus;
+
+      if (test.outcome() === "flaky") {
+        status = "flaky";
+      } else {
+        switch (result.status) {
+          case "passed":
+            status = "passed";
+            break;
+
+          case "failed":
+            status = "failed";
+            break;
+
+          case "skipped":
+            status = "skipped";
+            break;
+
+          case "timedOut":
+            status = "timed_out";
+            break;
+
+          case "interrupted":
+            status = "error";
+            break;
+
+          default:
+            status = "unknown";
+        }
+      }
+
+      const errorMessage =
+        result.error?.message ?? null;
+
+      const stackTrace =
+        result.error?.stack ?? null;
+
+      let failureCategory: string | null = null;
+
+      if (status === "timed_out") {
+        failureCategory = "timeout";
+      } else if (status === "failed") {
+        failureCategory =
+          /expect|assert/i.test(errorMessage ?? "")
+            ? "assertion"
+            : "test_failure";
+      }
+
+      const sourceLocation = extractSourceLocation(
+        stackTrace,
+        test
+      );
+
+      tests.push({
+        test_id: test.id,
+        name: test.title,
+        status,
+        duration_ms: result.duration,
+        retry_count: result.retry,
+        failure_category: failureCategory,
+        error_message: errorMessage,
+        stack_trace: stackTrace,
+        source_file: sourceLocation.source_file,
+        line_number: sourceLocation.line_number,
+        column_number: sourceLocation.column_number,
+        rtm_test_case_key: null
+      });
+    }
+
+    const payload = {
+      project: "Unified QA Platform",
+      run_id: `PW-${Date.now()}`,
+      framework: "playwright" as const,
+      environment: process.env.TEST_ENV || "local",
+      tests
+    };
+
+    const apiUrl =
+      process.env.QA_API_URL ||
+      "http://127.0.0.1:8000/api/test-runs";
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        console.error(
+          `QA API rejected results: HTTP ${response.status}`,
+          await response.text()
+        );
+        return;
+      }
+
+      const data = await response.json();
+
+      console.log("QA Platform response:", data);
+    } catch (error) {
+      console.error(
+        "Could not send results to the QA Platform:",
+        error
+      );
+    }
+  }
+}
+
+
+========== .\adapters\playwright-ts\playwright.config.ts ==========
+
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "./tests",
+  retries: 1,
+  reporter: [
+    ["list"],
+    ["./reporters/api-reporter.ts"]
+  ],
+  use: {
+    headless: true
+  }
+});
+
+
+========== .\adapters\playwright-ts\package.json ==========
+{
+  "name": "playwright-ts",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  }
+}
+
+
+========== .\frontend\src\App.jsx ==========
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState
+} from "react";
+
+import "./App.css";
+import TestDataIntelligence from "./components/TestDataIntelligence";
+import TestDataGenerator from "./components/TestDataGenerator";
+import RequirementTraceability from "./components/RequirementTraceability";
+
+const API_URL = "http://127.0.0.1:8000";
+
+const NAVIGATION = [
+  {
+    id: "dashboard",
+    title: "Dashboard",
+    items: [
+      { id: "overview", title: "Overview" }
+    ]
+  },
+  {
+    id: "test-management",
+    title: "Test Management",
+    items: [
+      { id: "requirement-traceability", title: "Requirement Traceability" }
+    ]
+  },
+  {
+    id: "test-data",
+    title: "Test Data",
+    items: [
+      { id: "test-data-intelligence", title: "Test Data Intelligence" },
+      { id: "test-data-generator", title: "Test Data Generator" }
+    ]
+  },
+  {
+    id: "execution",
+    title: "Execution",
+    items: [
+      { id: "recent-runs", title: "Recent Test Runs" },
+      { id: "test-details", title: "Test Details" }
+    ]
+  },
+  {
+    id: "failure-intelligence",
+    title: "Failure Intelligence",
+    items: [
+      { id: "duplicate-detection", title: "Duplicate Detection" },
+      { id: "failure-analytics", title: "Failure Analytics" }
+    ]
+  },
+  {
+    id: "flaky-intelligence",
+    title: "Flaky Test Intelligence",
+    items: [
+      { id: "flaky-tests", title: "Flaky Tests" },
+      { id: "flaky-trends", title: "Flaky Test Trends" }
+    ]
+  },
+  {
+    id: "root-cause",
+    title: "Root Cause Intelligence",
+    items: [
+      { id: "root-cause-correlation", title: "Root Cause Correlation" },
+      { id: "root-cause-analysis", title: "Root Cause Analysis" }
+    ]
+  }
+];
+
+function cleanErrorText(value) {
+  if (!value) return "";
+  return String(value).replace(/\u001b\[[0-9;]*m/g, "");
+}
+
+function getRunsFromResponse(data) {
+  if (Array.isArray(data)) return data;
+
+  return (
+    data?.runs ??
+    data?.test_runs ??
+    data?.items ??
+    data?.data ??
+    []
+  );
+}
+
+function getNumber(...values) {
+  for (const value of values) {
+    if (value !== undefined && value !== null && value !== "") {
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+    }
+  }
+  return 0;
+}
+
+function getRunId(run) {
+  return run.run_id ?? run.id ?? "";
+}
+
+function getProject(run) {
+  return run.project ?? run.project_name ?? "N/A";
+}
+
+function getFramework(run) {
+  return String(run.framework ?? "unknown").toLowerCase();
+}
+
+function isFailureStatus(status) {
+  return [
+    "failed",
+    "error",
+    "timed_out",
+    "flaky"
+  ].includes(String(status ?? "").toLowerCase());
+}
+
+function matchesStatus(test, selectedStatus) {
+  const status = String(test.status ?? "unknown").toLowerCase();
+
+  if (selectedStatus === "all") return true;
+
+  if (selectedStatus === "failed") {
+    return ["failed", "error", "timed_out"].includes(status);
+  }
+
+  return status === selectedStatus;
+}
+
+// Local fallback failure analysis
+function analyzeFailure(test) {
+  const error = cleanErrorText(test.error_message || "");
+  const stack = cleanErrorText(test.stack_trace || "");
+  const fullError = `${error}\n${stack}`;
+  const normalizedError = fullError.toLowerCase();
+
+  const category = String(
+    test.failure_category || ""
+  ).toLowerCase();
+
+  
+  const expectedLabelMatch = fullError.match(
+    /\bExpected:\s*([^\r\n]+)/i
+  );
+
+  const receivedLabelMatch = fullError.match(
+    /\bReceived:\s*([^\r\n]+)/i
+  );
+
+  // Supports: Expected dashboard heading but received login error
+  const inlineExpectedMatch = fullError.match(
+    /\bExpected\s+(.+?)\s+but\s+(?:received|got)\s+(.+?)(?:[.!]?\s*$)/im
+  );
+
+  const expectedValue = expectedLabelMatch
+    ? expectedLabelMatch[1].trim()
+    : inlineExpectedMatch
+      ? inlineExpectedMatch[1].trim()
+      : "Not available";
+
+  const actualValue = receivedLabelMatch
+    ? receivedLabelMatch[1].trim()
+    : inlineExpectedMatch
+      ? inlineExpectedMatch[2].trim()
+      : "Not available";
+
+
+  const locationMatch = fullError.match(
+    /at\s+(.+?):(\d+):(\d+)/m
+  );
+
+  const sourceLocation = locationMatch
+    ? locationMatch[1].trim()
+    : "Not available";
+
+  const lineNumber = locationMatch
+    ? locationMatch[2]
+    : "Not available";
+
+  const columnNumber = locationMatch
+    ? locationMatch[3]
+    : "Not available";
+
+  if (
+    category.includes("assertion") ||
+    normalizedError.includes("expected:") ||
+    normalizedError.includes("to be(expected)")
+  ) {
+    return {
+      type: "Assertion Failure",
+      severity: "Medium",
+      expectedValue,
+      actualValue,
+      sourceLocation,
+      lineNumber,
+      columnNumber,
+      rootCause:
+        "The actual result does not match the expected result.",
+      possibleReason:
+        "Incorrect test data, incorrect expected value, or an application logic issue.",
+      recommendation:
+        "Verify the expected value, actual application response, and test data."
+    };
+  }
+
+  if (
+    normalizedError.includes("timeout") ||
+    category.includes("timeout")
+  ) {
+    return {
+      type: "Timeout Failure",
+      severity: "High",
+      expectedValue,
+      actualValue,
+      sourceLocation,
+      lineNumber,
+      columnNumber,
+      rootCause:
+        "An expected operation did not complete within the allowed time.",
+      possibleReason:
+        "Slow application response, delayed element loading, or insufficient timeout.",
+      recommendation:
+        "Check application performance, wait conditions, and network response."
+    };
+  }
+
+  if (
+    normalizedError.includes("locator") ||
+    normalizedError.includes("not found") ||
+    normalizedError.includes("strict mode") ||
+    normalizedError.includes("element not found") ||
+    normalizedError.includes("nosuchelement")
+  ) {
+    return {
+      type: "Locator Failure",
+      severity: "Medium",
+      expectedValue,
+      actualValue,
+      sourceLocation,
+      lineNumber,
+      columnNumber,
+      rootCause:
+        "The automation test could not identify the expected element.",
+      possibleReason:
+        "Incorrect locator, changed UI, or an element that is not visible.",
+      recommendation:
+        "Inspect the DOM and verify the locator, visibility, and element state."
+    };
+  }
+
+  if (
+    normalizedError.includes("network") ||
+    normalizedError.includes("connection refused") ||
+    normalizedError.includes("http")
+  ) {
+    return {
+      type: "Network / API Failure",
+      severity: "High",
+      expectedValue,
+      actualValue,
+      sourceLocation,
+      lineNumber,
+      columnNumber,
+      rootCause:
+        "The test encountered a network or API communication problem.",
+      possibleReason:
+        "Service unavailable, incorrect endpoint, or unexpected API response.",
+      recommendation:
+        "Verify the API endpoint, service availability, response status, and logs."
+    };
+  }
+
+  if (
+    normalizedError.includes("nullpointer") ||
+    normalizedError.includes("cannot read properties") ||
+    normalizedError.includes("undefined")
+  ) {
+    return {
+      type: "Application / Data Error",
+      severity: "High",
+      expectedValue,
+      actualValue,
+      sourceLocation,
+      lineNumber,
+      columnNumber,
+      rootCause:
+        "The test encountered a null or undefined value.",
+      possibleReason:
+        "Missing test data, an uninitialized variable, or an unexpected application response.",
+      recommendation:
+        "Check test data, object initialization, and application response."
+    };
+  }
+
+  return {
+    type: test.failure_category || "Unknown Failure",
+    severity: "Medium",
+    expectedValue,
+    actualValue,
+    sourceLocation,
+    lineNumber,
+    columnNumber,
+    rootCause:
+      "The test execution failed. The exact root cause needs investigation.",
+    possibleReason:
+      "Application issue, test script issue, environment problem, or test data issue.",
+    recommendation:
+      "Review the error message and stack trace to identify the failing operation."
+  };
+}
+
+
+// Merge backend analysis with local fallback analysis
+function buildFailureAnalysis(test, backendAnalysis) {
+  const localAnalysis = analyzeFailure(test);
+  const backend = backendAnalysis || {};
+
+  return {
+    ...localAnalysis,
+    ...backend,
+
+    // Intelligence classification from backend
+    type:
+      backend.failure_category ||
+      localAnalysis.type ||
+      "Unknown Failure",
+
+    // Original category from execution report
+    reportedCategory:
+      test.failure_category || "Not reported",
+
+    severity:
+      backend.severity ||
+      localAnalysis.severity ||
+      "Medium",
+
+    rootCause:
+      backend.root_cause ||
+      localAnalysis.rootCause ||
+      "Not available",
+
+    possibleReason:
+      backend.probable_cause ||
+      localAnalysis.possibleReason ||
+      "Not available",
+
+    recommendation:
+      backend.qa_recommendation ||
+      backend.recommendation ||
+      localAnalysis.recommendation ||
+      "Not available",
+
+    // Preserve evidence extracted by the local analyzer.
+    // Use backend values only when they are actually provided.
+    expectedValue:
+      backend.expected_value ??
+      localAnalysis.expectedValue ??
+      "Not available",
+
+    actualValue:
+      backend.actual_value ??
+      localAnalysis.actualValue ??
+      "Not available",
+
+    sourceLocation:
+      test.source_file ??
+      backend.source_file ??
+      backend.source_location ??
+      localAnalysis.sourceLocation ??
+      "Not available",
+
+    lineNumber:
+      test.line_number ??
+      backend.line_number ??
+      localAnalysis.lineNumber ??
+      "Not available",
+
+    columnNumber:
+      test.column_number ??
+      backend.column_number ??
+      localAnalysis.columnNumber ??
+      "Not available",
+
+    debuggingSteps: Array.isArray(backend.debugging_steps)
+      ? backend.debugging_steps
+      : Array.isArray(localAnalysis.debuggingSteps)
+      ? localAnalysis.debuggingSteps
+      : [],
+
+    frameworkInsight:
+     backend.framework_insight || localAnalysis.frameworkInsight || "Not available",
+
+    confidence: backend.confidence ?? null,
+
+    analysisType:
+      backend.analysis_type || "Local rule-based"
+  };
+}
+
+function App() {
+  const [runs, setRuns] = useState([]);
+  const [summary, setSummary] = useState({});
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const [selectedRun, setSelectedRun] = useState(null);
+  const [testDetails, setTestDetails] = useState([]);
+  const [runAnalyses, setRunAnalyses] = useState([]);
+
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState("");
+
+  const [frameworkFilter, setFrameworkFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [runSearch, setRunSearch] = useState("");
+  const [sortBy, setSortBy] = useState("newest");
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const [expandedFailure, setExpandedFailure] = useState(null);
+
+  // Failure detection
+  const [failureGroups, setFailureGroups] = useState([]);
+  const [incompleteFailures, setIncompleteFailures] = useState([]);
+
+  const [failureDetectionLoading, setFailureDetectionLoading] =
+    useState(true);
+
+  const [failureDetectionError, setFailureDetectionError] =
+    useState("");
+
+  // Failure analytics
+  const [failureAnalytics, setFailureAnalytics] = useState(null);
+
+  const [failureAnalyticsLoading, setFailureAnalyticsLoading] =
+    useState(true);
+
+  const [failureAnalyticsError, setFailureAnalyticsError] =
+    useState("");
+
+  // Flaky Test Intelligence
+  const [flakyTests, setFlakyTests] = useState([]);
+  const [flakySummary, setFlakySummary] = useState(null);
+  const [flakyTestsLoading, setFlakyTestsLoading] = useState(true);
+  const [flakyTestsError, setFlakyTestsError] = useState("");
+
+  // Flaky Test Trend Analysis
+  const [flakyTrends, setFlakyTrends] = useState([]);
+  const [flakyTrendsLoading, setFlakyTrendsLoading] = useState(true);
+  const [flakyTrendsError, setFlakyTrendsError] = useState("");
+
+  // Root Cause Intelligence
+const [rootCauseData, setRootCauseData] = useState(null);
+const [rootCauseLoading, setRootCauseLoading] = useState(true);
+const [rootCauseError, setRootCauseError] = useState("");
+const [expandedRootCause, setExpandedRootCause] = useState(null);
+// Flaky Test Root Cause Correlation
+const [correlationData, setCorrelationData] = useState(null);
+const [correlationLoading, setCorrelationLoading] = useState(true);
+const [correlationError, setCorrelationError] = useState("");
+
+ // Flaky Test Filters - Persistent State
+const [flakyProjectFilter, setFlakyProjectFilter] = useState(() => {
+  return localStorage.getItem("qa_flaky_project_filter") || "all";
+});
+
+const [flakyFrameworkFilter, setFlakyFrameworkFilter] = useState(() => {
+  return localStorage.getItem("qa_flaky_framework_filter") || "all";
+});
+
+// Dashboard refresh timestamp
+const [lastUpdated, setLastUpdated] = useState(null);
+
+// Sidebar Navigation
+const [activeMenu, setActiveMenu] = useState("dashboard");
+const [activeSubMenu, setActiveSubMenu] = useState("overview");
+const [expandedMenu, setExpandedMenu] = useState("dashboard");
+const handleMenuClick = (menu) => {
+  setActiveMenu(menu.id);
+
+  setExpandedMenu((current) =>
+    current === menu.id ? null : menu.id
+  );
+};
+
+const handleSubMenuClick = (menuId, itemId) => {
+  setActiveMenu(menuId);
+  setActiveSubMenu(itemId);
+  setExpandedMenu(menuId);
+};
+
+
+// Persist flaky filters
+useEffect(() => {
+  localStorage.setItem(
+    "qa_flaky_project_filter",
+    flakyProjectFilter
+  );
+}, [flakyProjectFilter]);
+
+useEffect(() => {
+  setCurrentPage(1);
+}, [frameworkFilter, statusFilter, runSearch, pageSize]);
+
+useEffect(() => {
+  localStorage.setItem(
+    "qa_flaky_framework_filter",
+    flakyFrameworkFilter
+  );
+}, [flakyFrameworkFilter]);
+
+  // Load dashboard
+  const loadDashboard = useCallback(async (showLoading = true) => {
+    if (showLoading) {
+          setLoading(true);
+        }
+
+        setError("");
+    try {
+      const [runsResponse, summaryResponse] = await Promise.all([
+        fetch(`${API_URL}/api/test-runs`),
+        fetch(`${API_URL}/api/summary`)
+      ]);
+
+      if (!runsResponse.ok) {
+        throw new Error("Unable to load test runs from backend.");
+      }
+
+      const runsData = await runsResponse.json();
+      const runsList = getRunsFromResponse(runsData);
+
+      if (!Array.isArray(runsList)) {
+        throw new Error("Unexpected test runs API response.");
+      }
+
+      setRuns(runsList);
+
+      if (!summaryResponse.ok) {
+        throw new Error("Unable to load dashboard summary.");
+      }
+
+     const summaryData = await summaryResponse.json();
+
+      setSummary(summaryData);
+      setLastUpdated(new Date());
+    } catch (err) {
+      setError(err.message || "Unable to connect to backend.");
+    } finally {
+  if (showLoading) {
+          setLoading(false);
+        }
+      }
+        }, []);
+
+  // Load duplicate and incomplete failures
+  const loadFailureDetection = useCallback(async () => {
+    setFailureDetectionLoading(true);
+    setFailureDetectionError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/failure-groups`
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to load failure detection data.");
+      }
+
+      const data = await response.json();
+
+      setFailureGroups(
+        Array.isArray(data.duplicate_groups)
+          ? data.duplicate_groups
+          : []
+      );
+
+      setIncompleteFailures(
+        Array.isArray(data.incomplete_failures)
+          ? data.incomplete_failures
+          : []
+      );
+    } catch (err) {
+      setFailureDetectionError(
+        err.message || "Unable to load failure detection data."
+      );
+    } finally {
+      setFailureDetectionLoading(false);
+    }
+  }, []);
+
+  // Load failure analytics
+  const loadFailureAnalytics = useCallback(async () => {
+    setFailureAnalyticsLoading(true);
+    setFailureAnalyticsError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/failure-analytics`
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to load failure analytics.");
+      }
+
+      const data = await response.json();
+      setFailureAnalytics(data);
+    } catch (err) {
+      setFailureAnalyticsError(
+        err.message || "Unable to load failure analytics."
+      );
+    } finally {
+      setFailureAnalyticsLoading(false);
+    }
+  }, []);
+
+  // Load flaky test intelligence
+  const loadFlakyTests = useCallback(async () => {
+    setFlakyTestsLoading(true);
+    setFlakyTestsError("");
+
+    try {
+      const params = new URLSearchParams();
+
+      if (flakyProjectFilter !== "all") {
+        params.append("project", flakyProjectFilter);
+      }
+
+      if (flakyFrameworkFilter !== "all") {
+        params.append("framework", flakyFrameworkFilter);
+      }
+
+      console.log("Flaky Filters:", {
+        project: flakyProjectFilter,
+        framework: flakyFrameworkFilter
+      });
+      const response = await fetch(
+        `${API_URL}/api/flaky-tests?${params.toString()}`
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to load flaky tests.");
+      }
+
+      const data = await response.json();
+      console.log("Filtered Flaky API Response:", data);
+
+      setFlakyTests(
+        Array.isArray(data.flaky_tests)
+          ? data.flaky_tests
+          : []
+      );
+
+      setFlakySummary(data);
+      console.log(
+        "Updated Flaky Summary:",
+        data.total_test_groups_analyzed
+      );
+    } catch (err) {
+      setFlakyTestsError(
+        err.message || "Unable to load flaky tests."
+      );
+    } finally {
+      setFlakyTestsLoading(false);
+    }
+  }, [flakyProjectFilter, flakyFrameworkFilter]);
+
+  // Load flaky test trend analysis
+  const loadFlakyTrends = useCallback(async () => {
+    setFlakyTrendsLoading(true);
+    setFlakyTrendsError("");
+
+    try {
+      const params = new URLSearchParams();
+
+      if (flakyProjectFilter !== "all") {
+        params.append("project", flakyProjectFilter);
+      }
+
+      if (flakyFrameworkFilter !== "all") {
+        params.append("framework", flakyFrameworkFilter);
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/flaky-test-trends?${params.toString()}`
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to load flaky test trends.");
+      }
+
+      const data = await response.json();
+
+      setFlakyTrends(
+        Array.isArray(data.test_trends)
+          ? data.test_trends
+          : []
+      );
+    } catch (err) {
+      setFlakyTrendsError(
+        err.message || "Unable to load flaky test trends."
+      );
+    } finally {
+      setFlakyTrendsLoading(false);
+    }
+  }, [flakyProjectFilter, flakyFrameworkFilter]);
+
+  
+  // Load Root Cause Intelligence
+  const loadRootCauseIntelligence = useCallback(async () => {
+    setRootCauseLoading(true);
+    setRootCauseError("");
+
+    try {
+      const params = new URLSearchParams();
+
+      if (flakyProjectFilter !== "all") {
+        params.append("project", flakyProjectFilter);
+      }
+
+      if (flakyFrameworkFilter !== "all") {
+        params.append("framework", flakyFrameworkFilter);
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/root-cause-intelligence?${params.toString()}`
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to load root cause intelligence.");
+      }
+
+      const data = await response.json();
+
+      setRootCauseData(data);
+
+    } catch (err) {
+      setRootCauseError(
+        err.message || "Unable to load root cause intelligence."
+      );
+    } finally {
+      setRootCauseLoading(false);
+    }
+  }, [flakyProjectFilter, flakyFrameworkFilter]);
+
+  // Load Flaky Test Root Cause Correlation
+const loadCorrelationData = useCallback(async () => {
+  setCorrelationLoading(true);
+  setCorrelationError("");
+
+  try {
+    const params = new URLSearchParams();
+
+    if (flakyProjectFilter !== "all") {
+      params.append("project", flakyProjectFilter);
+    }
+
+    if (flakyFrameworkFilter !== "all") {
+      params.append("framework", flakyFrameworkFilter);
+    }
+
+    const response = await fetch(
+      `${API_URL}/api/flaky-root-cause-correlation?${params.toString()}`
+    );
+
+    if (!response.ok) {
+      throw new Error("Unable to load flaky root cause correlation.");
+    }
+
+    const data = await response.json();
+
+    setCorrelationData(data);
+
+  } catch (err) {
+    setCorrelationError(
+      err.message || "Unable to load correlation data."
+    );
+  } finally {
+    setCorrelationLoading(false);
+  }
+}, [flakyProjectFilter, flakyFrameworkFilter]);
+
+
+  // Flaky filter options
+  const flakyProjects = [
+    ...new Set(runs.map((run) => getProject(run)).filter(Boolean))
+  ];
+
+  const flakyFrameworks = [
+    ...new Set(runs.map((run) => getFramework(run)).filter(Boolean))
+  ];
+
+  // Initial loading
+  useEffect(() => {
+    loadDashboard();
+    loadFailureDetection();
+    loadFailureAnalytics();
+    loadFlakyTests();
+    loadFlakyTrends();
+    loadRootCauseIntelligence();
+    loadCorrelationData();
+  }, [
+    loadDashboard,
+    loadFailureDetection,
+    loadFailureAnalytics,
+    loadFlakyTests,
+    loadFlakyTrends,
+    loadRootCauseIntelligence,
+    loadCorrelationData
+  ]);
+  
+  // Automatic dashboard refresh every 10 seconds
+    useEffect(() => {
+    const intervalId = setInterval(() => {
+        loadDashboard(false);
+      }, 10000);
+
+      return () => {
+        clearInterval(intervalId);
+      };
+    }, [loadDashboard]);
+
+  // Refresh all dashboard data
+  const refreshDashboard = () => {
+    loadDashboard();
+    loadFailureDetection();
+    loadFailureAnalytics();
+    loadFlakyTests();
+    loadFlakyTrends();
+    loadRootCauseIntelligence();
+    loadCorrelationData();
+  };
+
+  // Fetch test results
+  const fetchRunTests = useCallback(async (run) => {
+    const project = encodeURIComponent(getProject(run));
+    const runId = encodeURIComponent(getRunId(run));
+
+    const response = await fetch(
+      `${API_URL}/api/test-runs/${project}/${runId}/tests`
+    );
+
+    if (!response.ok) {
+      throw new Error("Unable to load test details.");
+    }
+
+    const data = await response.json();
+    const tests = data.tests ?? data.results ?? [];
+
+    if (!Array.isArray(tests)) {
+      throw new Error("Unexpected test details API response.");
+    }
+
+    return tests;
+  }, []);
+
+  // Fetch backend failure analysis
+  const fetchRunAnalysis = useCallback(async (run) => {
+    const project = encodeURIComponent(getProject(run));
+    const runId = encodeURIComponent(getRunId(run));
+
+    const response = await fetch(
+      `${API_URL}/api/test-runs/${project}/${runId}/analysis`
+    );
+
+    if (!response.ok) {
+      throw new Error("Unable to load failure analysis.");
+    }
+
+    const data = await response.json();
+
+    return Array.isArray(data.analyses)
+      ? data.analyses
+      : [];
+  }, []);
+
+  // View or hide test details
+  const viewTestDetails = async (run) => {
+    if (
+      selectedRun &&
+      getRunId(selectedRun) === getRunId(run) &&
+      getProject(selectedRun) === getProject(run)
+    ) {
+      setSelectedRun(null);
+      setTestDetails([]);
+      setRunAnalyses([]);
+      setExpandedFailure(null);
+      setDetailsError("");
+      return;
+    }
+
+    setSelectedRun(run);
+    setActiveSubMenu("test-details");
+    setTestDetails([]);
+    setRunAnalyses([]);
+    setDetailsError("");
+    setExpandedFailure(null);
+    setDetailsLoading(true);
+
+    try {
+      const tests = await fetchRunTests(run);
+      setTestDetails(tests);
+
+      try {
+        const analyses = await fetchRunAnalysis(run);
+        setRunAnalyses(analyses);
+      } catch (analysisError) {
+        console.error(
+          "Unable to load backend failure analysis:",
+          analysisError
+        );
+        setRunAnalyses([]);
+      }
+    } catch (err) {
+      setDetailsError(
+        err.message || "Unable to load test results."
+      );
+    } finally {
+      setDetailsLoading(false);
+    }
+  };
+
+  // Automatically find a run containing the selected status
+  useEffect(() => {
+    if (statusFilter === "all" || runs.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function findMatchingRun() {
+      setSelectedRun(null);
+      setTestDetails([]);
+      setRunAnalyses([]);
+      setDetailsError("");
+      setExpandedFailure(null);
+      setDetailsLoading(true);
+
+      try {
+        const frameworkRuns = runs.filter((run) => {
+          return (
+            frameworkFilter === "all" ||
+            getFramework(run) === frameworkFilter
+          );
+        });
+
+        for (const run of frameworkRuns) {
+          if (cancelled) return;
+
+          try {
+            const tests = await fetchRunTests(run);
+
+            const matchingTests = tests.filter((test) =>
+              matchesStatus(test, statusFilter)
+            );
+
+            if (matchingTests.length > 0) {
+              let analyses = [];
+
+              try {
+                analyses = await fetchRunAnalysis(run);
+              } catch (analysisError) {
+                console.error(
+                  "Unable to load advanced failure analysis:",
+                  analysisError
+                );
+              }
+
+              if (!cancelled) {
+                setSelectedRun(run);
+                setTestDetails(tests);
+                setRunAnalyses(analyses);
+              }
+
+              return;
+            }
+          } catch (runError) {
+            console.error(
+              "Unable to inspect run:",
+              getRunId(run),
+              runError
+            );
+          }
+        }
+
+        if (!cancelled) {
+          setSelectedRun(null);
+          setTestDetails([]);
+          setRunAnalyses([]);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDetailsError(
+            "Unable to find matching test results."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setDetailsLoading(false);
+        }
+      }
+    }
+
+    findMatchingRun();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    statusFilter,
+    frameworkFilter,
+    runs,
+    fetchRunTests,
+    fetchRunAnalysis
+  ]);
+
+  
+// Filter runs by framework and test status
+
+const filteredRuns = useMemo(() => {
+  return runs.filter((run) => {
+    // Framework filter
+    const matchesFramework =
+      frameworkFilter === "all" ||
+      getFramework(run) === frameworkFilter;
+
+    // Status filter
+    const statusCounts = {
+      passed: Number(run.passed ?? run.passed_tests ?? 0),
+      failed: Number(run.failed ?? run.failed_tests ?? 0),
+      skipped: Number(run.skipped ?? run.skipped_tests ?? 0),
+      flaky: Number(run.flaky ?? run.flaky_tests ?? 0),
+      timed_out: Number(run.timed_out ?? run.timed_out_tests ?? 0),
+      error: Number(run.error ?? run.error_tests ?? 0),
+    };
+
+    const matchesSelectedStatus =
+      statusFilter === "all" ||
+      (statusCounts[statusFilter] ?? 0) > 0;
+
+    // Search by project name or run ID
+    const searchText = runSearch.trim().toLowerCase();
+
+    const matchesSearch =
+      searchText === "" ||
+      getProject(run).toLowerCase().includes(searchText) ||
+      String(getRunId(run)).toLowerCase().includes(searchText);
+
+    return (
+      matchesFramework &&
+      matchesSelectedStatus &&
+      matchesSearch
+    );
+  });
+}, [runs, frameworkFilter, statusFilter, runSearch]);
+
+// Sort filtered test runs by actual execution timestamp
+const sortedRuns = useMemo(() => {
+  const data = [...filteredRuns];
+
+  const getRunTimestamp = (run) => {
+    const timestamp = Date.parse(run.created_at);
+    return Number.isNaN(timestamp) ? null : timestamp;
+  };
+
+  switch (sortBy) {
+    case "oldest":
+      return data.sort((a, b) => {
+        const timeA = getRunTimestamp(a);
+        const timeB = getRunTimestamp(b);
+
+        if (timeA === null && timeB === null) return 0;
+        if (timeA === null) return 1;
+        if (timeB === null) return -1;
+
+        return timeA - timeB;
+      });
+
+    case "failed":
+      return data.sort(
+        (a, b) =>
+          Number(b.failed ?? b.failed_tests ?? 0) -
+          Number(a.failed ?? a.failed_tests ?? 0)
+      );
+
+    case "passed":
+      return data.sort(
+        (a, b) =>
+          Number(b.passed ?? b.passed_tests ?? 0) -
+          Number(a.passed ?? a.passed_tests ?? 0)
+      );
+
+    case "total":
+      return data.sort(
+        (a, b) =>
+          Number(b.total_tests ?? b.total ?? 0) -
+          Number(a.total_tests ?? a.total ?? 0)
+      );
+
+    case "newest":
+    default:
+      return data.sort((a, b) => {
+        const timeA = getRunTimestamp(a);
+        const timeB = getRunTimestamp(b);
+
+        if (timeA === null && timeB === null) return 0;
+        if (timeA === null) return 1;
+        if (timeB === null) return -1;
+
+        return timeB - timeA;
+      });
+  }
+}, [filteredRuns, sortBy]);
+
+// Pagination
+const totalRuns = sortedRuns.length;
+const totalPages = Math.max(1, Math.ceil(totalRuns / pageSize));
+
+const paginatedRuns = useMemo(() => {
+  const startIndex = (currentPage - 1) * pageSize;
+
+  return sortedRuns.slice(startIndex, startIndex + pageSize);
+}, [sortedRuns, currentPage, pageSize]);
+
+const startRecord = totalRuns === 0
+  ? 0
+  : (currentPage - 1) * pageSize + 1;
+
+const endRecord = Math.min(currentPage * pageSize, totalRuns);
+
+const resetRunFilters = () => {
+  setFrameworkFilter("all");
+  setStatusFilter("all");
+  setRunSearch("");
+};
+
+  // Filter tests by status
+  const filteredTestDetails = useMemo(() => {
+    return testDetails.filter((test) =>
+      matchesStatus(test, statusFilter)
+    );
+  }, [testDetails, statusFilter]);
+
+  // Dashboard totals
+  const totals = useMemo(() => {
+    const runTotals = runs.reduce(
+      (acc, run) => {
+        acc.totalTests += getNumber(
+          run.total_tests,
+          run.total
+        );
+
+        acc.passed += getNumber(
+          run.passed,
+          run.passed_tests
+        );
+
+        acc.failed += getNumber(
+          run.failed,
+          run.failed_tests
+        );
+
+        acc.skipped += getNumber(
+          run.skipped,
+          run.skipped_tests
+        );
+
+        return acc;
+      },
+      {
+        totalTests: 0,
+        passed: 0,
+        failed: 0,
+        skipped: 0
+      }
+    );
+
+    const totalRuns = getNumber(
+      summary.total_runs,
+      summary.total_test_runs,
+      runs.length
+    );
+
+    const totalTests = getNumber(
+      summary.total_tests,
+      runTotals.totalTests
+    );
+
+    const passed = getNumber(
+      summary.passed,
+      summary.passed_tests,
+      runTotals.passed
+    );
+
+    const failed = getNumber(
+      summary.failed,
+      summary.failed_tests,
+      runTotals.failed
+    );
+
+    const skipped = getNumber(
+      summary.skipped,
+      summary.skipped_tests,
+      runTotals.skipped
+    );
+
+    const passRate =
+      summary.pass_rate !== undefined
+        ? getNumber(summary.pass_rate)
+        : totalTests > 0
+          ? (passed / totalTests) * 100
+          : 0;
+
+    return {
+      totalRuns,
+      totalTests,
+      passed,
+      failed,
+      skipped,
+      passRate
+    };
+  }, [runs, summary]);
+
+  // Count failures in selected run
+  const failureCount = testDetails.filter((test) =>
+    isFailureStatus(test.status)
+  ).length;
+
+  const isSelected = (run) =>
+    selectedRun &&
+    getRunId(selectedRun) === getRunId(run) &&
+    getProject(selectedRun) === getProject(run);
+
+  const toggleFailureDetails = (testId) => {
+    setExpandedFailure((current) =>
+      current === testId ? null : testId
+    );
+  };
+
+  // Analytics calculations
+  const analytics = failureAnalytics || {};
+
+  const statusData = analytics.status_distribution || {};
+  const categoryData = analytics.category_distribution || [];
+  const frameworkData = analytics.framework_distribution || [];
+  const trendData = analytics.failure_trends || [];
+  const frequentFailures = analytics.frequent_failures || [];
+  const retryCandidates = analytics.retry_candidates || [];
+
+  const maxTrendFailures = Math.max(
+    1,
+    ...trendData.map((item) => Number(item.total_failures) || 0)
+  );
+
+  const maxCategoryFailures = Math.max(
+    1,
+    ...categoryData.map((item) => Number(item.total) || 0)
+  );
+
+  const maxFrameworkFailures = Math.max(
+    1,
+    ...frameworkData.map((item) => Number(item.total) || 0)
+  );
+
+  // Helper for trend direction labels
+  const getTrendLabel = (direction) => {
+    const labels = {
+      improving: "Improving",
+      worsening: "Worsening",
+      stable: "Stable",
+      baseline: "Baseline",
+      insufficient_data: "Insufficient Data"
+    };
+
+    return labels[direction] || direction || "Not Available";
+  };
+
+  const getTrendClass = (direction) => {
+    if (direction === "improving") return "improving";
+    if (direction === "worsening") return "worsening";
+    if (direction === "stable") return "stable";
+    return "neutral";
+  };
+
+  return (
+    <div className="app">
+
+      {/* Header */}
+
+      <header className="dashboard-header">
+        <div>
+          <h1>Unified QA Intelligence Platform</h1>
+         <p className="last-updated">
+            Last Updated:{" "}
+            {lastUpdated
+              ? lastUpdated.toLocaleTimeString()
+              : "Waiting for first refresh..."}
+            {" | "}Auto Refresh: 10 seconds
+        </p>
+        </div>
+
+        <button
+          className="refresh-button"
+          onClick={refreshDashboard}
+          disabled={
+            loading ||
+            failureDetectionLoading ||
+            failureAnalyticsLoading ||
+            flakyTestsLoading ||
+            flakyTrendsLoading
+          }
+        >
+          {loading ||
+            failureDetectionLoading ||
+            failureAnalyticsLoading ||
+            flakyTestsLoading ||
+            flakyTrendsLoading
+            ? "Refreshing..."
+            : "Refresh Dashboard"}
+        </button>
+      </header>
+
+      {error && (
+        <div className="error-message">{error}</div>
+      )}
+
+     {loading ? (
+  <p>Loading dashboard...</p>
+) : (
+  <div className="workspace-layout">
+
+    {/* LEFT SIDEBAR */}
+    <aside className="sidebar">
+
+      <div className="sidebar-title">
+        QA Modules
+      </div>
+
+      {NAVIGATION.map((menu) => (
+        <div className="sidebar-group" key={menu.id}>
+
+          <button
+            type="button"
+            className={`sidebar-menu-button ${
+              activeMenu === menu.id ? "active" : ""
+            }`}
+            onClick={() => handleMenuClick(menu)}
+          >
+            <span>{menu.title}</span>
+
+            <span>
+              {expandedMenu === menu.id ? "−" : "+"}
+            </span>
+          </button>
+
+          {expandedMenu === menu.id && (
+            <div className="sidebar-submenu">
+
+              {menu.items.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={
+                    activeSubMenu === item.id ? "active" : ""
+                  }
+                  onClick={() =>
+                    handleSubMenuClick(menu.id, item.id)
+                  }
+                >
+                  {item.title}
+                </button>
+              ))}
+
+            </div>
+          )}
+
+        </div>
+      ))}
+
+    </aside>
+
+    {/* MAIN CONTENT */}
+    <main className="main-content">
+
+      <h2 className="content-heading">
+        {NAVIGATION
+          .flatMap((menu) => menu.items)
+          .find((item) => item.id === activeSubMenu)?.title
+          || "Dashboard"}
+      </h2>
+
+         <div hidden={activeSubMenu !== "test-data-intelligence"}>
+            <TestDataIntelligence />
+          </div>
+
+          <div hidden={activeSubMenu !== "test-data-generator"}>
+            <TestDataGenerator />
+          </div>
+
+          <div hidden={activeSubMenu !== "requirement-traceability"}>
+            <RequirementTraceability />
+          </div>
+
+          {/* Summary Cards */}
+          <section
+              className="summary-grid"
+              hidden={activeSubMenu !== "overview"}
+          >
+          
+            <div className="summary-card">
+              <h3>Total Runs</h3>
+              <h2>{totals.totalRuns}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Total Tests</h3>
+              <h2>{totals.totalTests}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Passed</h3>
+              <h2>{totals.passed}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Failed</h3>
+              <h2>{totals.failed}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Skipped</h3>
+              <h2>{totals.skipped}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Pass Rate</h3>
+              <h2>{totals.passRate.toFixed(1)}%</h2>
+            </div>
+          </section>
+
+          {/* Failure Detection */}
+          <section
+              className="failure-detection-section"
+              hidden={activeSubMenu !== "duplicate-detection"}
+            >
+
+            <h2>Duplicate Failure Detection</h2>
+
+            {failureDetectionLoading ? (
+              <p>Loading failure detection data...</p>
+            ) : failureDetectionError ? (
+              <p className="error-message">
+                {failureDetectionError}
+              </p>
+            ) : failureGroups.length === 0 ? (
+              <p>No duplicate failure groups found.</p>
+            ) : (
+              failureGroups.map((group) => (
+                <div
+                  className="failure-group-card"
+                  key={group.fingerprint}
+                >
+                  <h3>
+                    {group.occurrence_count} Occurrences -{" "}
+                    {group.failure_category}
+                  </h3>
+
+                  <p>
+                    <strong>Framework:</strong>{" "}
+                    {group.framework}
+                  </p>
+
+                  <p>
+                    <strong>Error:</strong>{" "}
+                    {group.normalized_error}
+                  </p>
+
+                  <p>
+                    <strong>Fingerprint:</strong>{" "}
+                    {group.fingerprint}
+                  </p>
+
+                  <h4>Related Test Runs</h4>
+
+                  {(group.runs ?? []).map((run, index) => (
+                    <div
+                      key={`${run.project}-${run.run_id}-${index}`}
+                    >
+                      <p>
+                        <strong>{run.run_id}</strong> -{" "}
+                        {run.test_name} ({run.status})
+                      </p>
+
+                      <p>Project: {run.project}</p>
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+
+            <h2>Incomplete Failures</h2>
+
+            <p>
+              Total incomplete failures:{" "}
+              <strong>{incompleteFailures.length}</strong>
+            </p>
+
+            {failureDetectionLoading ? (
+              <p>Loading incomplete failures...</p>
+            ) : incompleteFailures.length === 0 ? (
+              <p>No incomplete failures found.</p>
+            ) : (
+              incompleteFailures.map((failure, index) => (
+                <div
+                  className="incomplete-failure-card"
+                  key={`${failure.project}-${failure.run_id}-${failure.test_id}-${index}`}
+                >
+                  <h3>{failure.test_name}</h3>
+
+                  <p>
+                    <strong>Project:</strong>{" "}
+                    {failure.project}
+                  </p>
+
+                  <p>
+                    <strong>Run ID:</strong>{" "}
+                    {failure.run_id}
+                  </p>
+
+                  <p>
+                    <strong>Test ID:</strong>{" "}
+                    {failure.test_id}
+                  </p>
+
+                  <p>
+                    <strong>Status:</strong>{" "}
+                    {failure.status}
+                  </p>
+
+                  <p>
+                    <strong>Reason:</strong>{" "}
+                    {failure.reason}
+                  </p>
+                </div>
+              ))
+            )}
+
+          </section>
+
+          {/* Failure Analytics */}
+          <section className="analytics-section" hidden={activeSubMenu !== "failure-analytics"}>
+
+            <h2>Failure Analytics & Trends</h2>
+
+            {failureAnalyticsLoading ? (
+              <p>Loading analytics...</p>
+            ) : failureAnalyticsError ? (
+              <p className="error-message">
+                {failureAnalyticsError}
+              </p>
+            ) : (
+              <>
+
+                {/* Status Distribution */}
+                <div className="analytics-status-grid">
+                  {Object.entries(statusData).map(([status, count]) => (
+                    <div className="analytics-card" key={status}>
+                      <h3>{status.replace("_", " ")}</h3>
+                      <h2>{count}</h2>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Failure Trends */}
+                <div className="analytics-card">
+                  <h3>Failure Trends</h3>
+
+                  {trendData.length === 0 ? (
+                    <p>No failure trend data available.</p>
+                  ) : (
+                    trendData.map((item) => (
+                      <div
+                        className="analytics-bar-row"
+                        key={item.date}
+                      >
+                        <span className="analytics-label">
+                          {item.date}
+                        </span>
+
+                        <div className="analytics-bar-track">
+                          <div
+                            className="analytics-bar trend-bar"
+                            style={{
+                              width: `${(item.total_failures /
+                                  maxTrendFailures) *
+                                100
+                                }%`
+                            }}
+                          />
+                        </div>
+
+                        <strong>{item.total_failures}</strong>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Category and Framework */}
+                <div className="analytics-two-column">
+
+                  <div className="analytics-card">
+                    <h3>Failure Categories</h3>
+
+                    {categoryData.length === 0 ? (
+                      <p>No category data available.</p>
+                    ) : (
+                      categoryData.map((item) => (
+                        <div
+                          className="analytics-bar-row"
+                          key={item.category}
+                        >
+                          <span className="analytics-label">
+                            {item.category}
+                          </span>
+
+                          <div className="analytics-bar-track">
+                            <div
+                              className="analytics-bar category-bar"
+                              style={{
+                                width: `${(item.total /
+                                    maxCategoryFailures) *
+                                  100
+                                  }%`
+                              }}
+                            />
+                          </div>
+
+                          <strong>{item.total}</strong>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="analytics-card">
+                    <h3>Framework Distribution</h3>
+
+                    {frameworkData.length === 0 ? (
+                      <p>No framework data available.</p>
+                    ) : (
+                      frameworkData.map((item) => (
+                        <div
+                          className="analytics-bar-row"
+                          key={item.framework}
+                        >
+                          <span className="analytics-label">
+                            {item.framework}
+                          </span>
+
+                          <div className="analytics-bar-track">
+                            <div
+                              className="analytics-bar framework-bar"
+                              style={{
+                                width: `${(item.total /
+                                    maxFrameworkFailures) *
+                                  100
+                                  }%`
+                              }}
+                            />
+                          </div>
+
+                          <strong>{item.total}</strong>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                </div>
+
+                {/* Frequent Failures */}
+                <div className="analytics-card">
+                  <h3>Frequent Failures</h3>
+
+                  {frequentFailures.length === 0 ? (
+                    <p>No frequent failures found.</p>
+                  ) : (
+                    frequentFailures.map((failure) => (
+                      <div
+                        className="frequent-failure-item"
+                        key={failure.fingerprint}
+                      >
+                        <h4>
+                          {failure.category} -{" "}
+                          {failure.occurrence_count} Occurrences
+                        </h4>
+
+                        <p>
+                          <strong>Framework:</strong>{" "}
+                          {failure.framework}
+                        </p>
+
+                        <p>
+                          <strong>Error:</strong>{" "}
+                          {failure.error}
+                        </p>
+
+                        <p>
+                          <strong>Related Tests:</strong>
+                        </p>
+
+                        {(failure.tests || []).map((test, index) => (
+                          <p
+                            key={`${test.run_id}-${test.test_id}-${index}`}
+                          >
+                            {test.run_id} - {test.test_name}
+                          </p>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+             
+                {/* Retry Candidates */}
+                <div
+                  className="analytics-card"
+                  hidden={activeSubMenu !== "failure-analytics"}
+                >
+                  <h3>
+                    Retry Candidates ({analytics.retry_candidates_count || 0})
+                  </h3>
+
+                  {retryCandidates.length === 0 ? (
+                    <p>No retry candidates found.</p>
+                  ) : (
+                    <div className="table-container">
+                      <table className="runs-table">
+                        <thead>
+                          <tr>
+                            <th>Test ID</th>
+                            <th>Test Name</th>
+                            <th>Latest Run ID</th>
+                            <th>Status</th>
+                            <th>Executions</th>
+                            <th>Total Retries</th>
+                            <th>Duration (ms)</th>
+                            <th>RTM Key</th>
+                            <th>Failure Category</th>
+                            <th>History</th>
+                          </tr>
+                        </thead>
+
+                        <tbody>
+                          {retryCandidates.map((test, index) => (
+                            <tr
+                              key={`${test.project}-${test.framework}-${test.test_id || test.test_name || index}`}
+                            >
+                              <td>{test.test_id || "Not available"}</td>
+
+                              <td>{test.test_name || "Unnamed Test"}</td>
+
+                              <td>{test.run_id || "Not available"}</td>
+
+                              <td>
+                                <span
+                                  className={`status-badge ${String(
+                                    test.status || "unknown"
+                                  ).toLowerCase()}`}
+                                >
+                                  {test.status || "unknown"}
+                                </span>
+                              </td>
+
+                              <td>{test.execution_count ?? 0}</td>
+
+                              <td>{test.total_retry_count ?? 0}</td>
+
+                              <td>{test.duration_ms ?? 0}</td>
+
+                              <td>{test.rtm_test_case_key || "Not mapped"}</td>
+
+                              <td>
+                                {test.failure_category || "Not classified"}
+                              </td>
+
+                              <td>
+                                {test.execution_history?.length ? (
+                                  <details>
+                                    <summary>View History</summary>
+
+                                    <div className="execution-history">
+                                      {test.execution_history.map((item, historyIndex) => (
+                                        <div
+                                          className="execution-history-item"
+                                          key={`${item.run_id}-${historyIndex}`}
+                                        >
+                                          <p>
+                                            <strong>Run:</strong>{" "}
+                                            {item.run_id || "Not available"}
+                                          </p>
+
+                                          <p>
+                                            <strong>Status:</strong>{" "}
+                                            {item.status || "unknown"}
+                                          </p>
+
+                                          <p>
+                                            <strong>Retries:</strong>{" "}
+                                            {item.retry_count ?? 0}
+                                          </p>
+
+                                          <p>
+                                            <strong>Duration:</strong>{" "}
+                                            {item.duration_ms ?? 0} ms
+                                          </p>
+
+                                          <p>
+                                            <strong>Date:</strong>{" "}
+                                            {item.created_at || "Not available"}
+                                          </p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </details>
+                                ) : (
+                                  "No history"
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+              </>
+            )}
+          </section>
+
+          
+        {/* Recent Test Runs Filters */}
+        <section
+            className="filter-section"
+            hidden={activeSubMenu !== "recent-runs"}
+            >
+            <div className="filter-group">
+            <label htmlFor="runSearch">Search Test Runs</label>
+            <input
+            id="runSearch"
+            type="text"
+            placeholder="Search Project Name or Run ID..."
+            value={runSearch}
+            onChange={(event) => setRunSearch(event.target.value)}
+            />
+            </div>
+
+            <div className="filter-group">
+            <label htmlFor="frameworkFilter">Framework</label>
+            <select
+            id="frameworkFilter"
+            value={frameworkFilter}
+            onChange={(event) =>
+              setFrameworkFilter(event.target.value)
+            }
+            >
+            <option value="all">All Frameworks</option>
+            <option value="playwright">Playwright</option>
+            <option value="selenium">Selenium</option>
+            </select>
+           </div>
+
+            <div className="filter-group">
+            <label htmlFor="statusFilter">Test Status</label>
+           <select
+            id="statusFilter"
+            value={statusFilter}
+            onChange={(event) =>
+              setStatusFilter(event.target.value)
+                  }
+            >
+            <option value="all">All Statuses</option>
+            <option value="passed">Passed</option>
+            <option value="failed">Failed</option>
+            <option value="skipped">Skipped</option>
+            <option value="flaky">Flaky</option>
+            <option value="timed_out">Timed Out</option>
+            <option value="error">Error</option>
+            </select>
+            </div>
+
+            <div className="filter-group">
+              <label>Actions</label>
+              <button
+                type="button"
+                className="view-button"
+                onClick={resetRunFilters}
+              >
+                Reset Filters
+                <div className="filter-group">
+                <label htmlFor="sortBy">Sort By</label>
+                <select
+                  id="sortBy"
+                  value={sortBy}
+                  onChange={(event) => setSortBy(event.target.value)}
+                >
+                  <option value="newest">Newest First</option>
+                  <option value="oldest">Oldest First</option>
+                  <option value="failed">Most Failed</option>
+                  <option value="passed">Most Passed</option>
+                  <option value="total">Most Tests</option>
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label htmlFor="pageSize">Records Per Page</label>
+                <select
+                  id="pageSize"
+                  value={pageSize}
+                  onChange={(event) => setPageSize(Number(event.target.value))}
+                >
+                  <option value={10}>10</option>
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                </select>
+              </div>
+              </button>
+            </div>
+          </section>
+
+
+          {/* Flaky Test Filters */}
+          <section
+              className="filter-section flaky-filter-section"
+              hidden={
+                ![
+                  "flaky-tests",
+                  "flaky-trends",
+                  "root-cause-correlation",
+                  "root-cause-analysis"
+                ].includes(activeSubMenu)
+              }
+            >
+
+            <div className="filter-group">
+              <label htmlFor="flakyProjectFilter">
+                Project
+              </label>
+
+              <select
+                id="flakyProjectFilter"
+                value={flakyProjectFilter}
+                onChange={(event) =>
+                  setFlakyProjectFilter(event.target.value)
+                }
+              >
+                <option value="all">All Projects</option>
+
+                {flakyProjects.map((project) => (
+                  <option key={project} value={project}>
+                    {project}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="filter-group">
+              <label htmlFor="flakyFrameworkFilter">
+                Framework
+              </label>
+
+              <select
+                id="flakyFrameworkFilter"
+                value={flakyFrameworkFilter}
+                onChange={(event) =>
+                  setFlakyFrameworkFilter(event.target.value)
+                }
+              >
+                <option value="all">All Frameworks</option>
+
+                {flakyFrameworks.map((framework) => (
+                  <option key={framework} value={framework}>
+                    {framework.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+          </section>
+
+          {/* Flaky Test Intelligence */}
+         <section className="flaky-section" hidden={activeSubMenu !== "flaky-tests"}>
+            <div className="section-heading">
+              <div>
+                <h2>Flaky Test Intelligence</h2>
+                <p>
+                  Tests showing inconsistent pass and fail results across runs.
+                </p>
+              </div>
+
+              {flakySummary && (
+                <span className="flaky-count">
+                  {flakySummary.flaky_tests_count} Flaky Tests
+                </span>
+              )}
+            </div>
+
+            {flakyTestsLoading ? (
+              <p>Loading flaky test intelligence...</p>
+            ) : flakyTestsError ? (
+              <p className="error-message">{flakyTestsError}</p>
+            ) : flakyTests.length === 0 ? (
+              <div className="flaky-empty">
+                <h3>No Flaky Tests Detected</h3>
+                <p>
+                  No tests currently meet the minimum execution and
+                  inconsistent outcome criteria.
+                </p>
+                <small>
+                  Test groups analyzed:{" "}
+                  {flakySummary?.total_test_groups_analyzed ?? 0}
+                </small>
+              </div>
+            ) : (
+              <>
+                <div className="flaky-summary-grid">
+                  <div className="flaky-summary-card">
+                    <span>Flaky Tests</span>
+                    <strong>
+                      {flakySummary?.flaky_tests_count ?? 0}
+                    </strong>
+                  </div>
+
+                  <div className="flaky-summary-card">
+                    <span>Test Groups Analyzed</span>
+                    <strong>
+                      {flakySummary?.total_test_groups_analyzed ?? 0}
+                    </strong>
+                  </div>
+
+                  <div className="flaky-summary-card">
+                    <span>Minimum Executions</span>
+                    <strong>
+                      {flakySummary?.minimum_executions_required ?? 2}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flaky-test-list">
+                  {flakyTests.map((test) => (
+                    <div
+                      className="flaky-test-card"
+                      key={`${test.project}-${test.framework}-${test.test_id}`}
+                    >
+                      <div className="flaky-test-header">
+                        <div>
+                          <h3>{test.test_name}</h3>
+                          <p>
+                            {test.project} · {test.framework} · {test.test_id}
+                          </p>
+                        </div>
+
+                        <div className="flaky-score">
+                          <strong>
+                            {test.flakiness_percentage}%
+                          </strong>
+                          <span>Flakiness Score</span>
+                        </div>
+                      </div>
+
+                      <div className="flaky-metrics">
+                        <div>
+                          <span>Total Executions</span>
+                          <strong>{test.total_executions}</strong>
+                        </div>
+
+                        <div>
+                          <span>Passed</span>
+                          <strong className="passed-text">
+                            {test.passed}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span>Failed</span>
+                          <strong className="failed-text">
+                            {test.failed}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span>Total Retries</span>
+                          <strong>{test.total_retries}</strong>
+                        </div>
+                      </div>
+
+                      <div className="flaky-progress-track">
+                        <div
+                          className="flaky-progress-fill"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.max(0, Number(test.flakiness_percentage) || 0)
+                            )}%`
+                          }}
+                        />
+                      </div>
+
+                      <div className="flaky-recommendation">
+                        <strong>Recommendation:</strong>{" "}
+                        {test.recommendation}
+                      </div>
+
+                      <div className="flaky-history">
+                        <h4>Execution History</h4>
+
+                        <div className="flaky-history-table">
+                          <div className="flaky-history-row flaky-history-heading">
+                            <span>Run ID</span>
+                            <span>Status</span>
+                            <span>Retries</span>
+                            <span>Execution Time</span>
+                          </div>
+
+                          {test.history?.map((item, index) => (
+                            <div
+                              className="flaky-history-row"
+                              key={`${item.run_id}-${index}`}
+                            >
+                              <span>{item.run_id}</span>
+
+                              <span
+                                className={`history-status ${item.status}`}
+                              >
+                                {item.status}
+                              </span>
+
+                              <span>{item.retry_count}</span>
+                              <span>{item.created_at}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* Flaky Test Trend Analysis */}
+          <section className="flaky-trend-section" hidden={activeSubMenu !== "flaky-trends"}>
+            <div className="section-heading">
+              <div>
+                <h2>Flaky Test Trend Analysis</h2>
+                <p>
+                  Track how test stability changes across successive executions.
+                </p>
+              </div>
+            </div>
+
+            {flakyTrendsLoading ? (
+              <p>Loading flaky test trends...</p>
+            ) : flakyTrendsError ? (
+              <p className="error-message">{flakyTrendsError}</p>
+            ) : flakyTrends.length === 0 ? (
+              <div className="flaky-empty">
+                <h3>No Flaky Test Trends Available</h3>
+                <p>
+                  Trend information will appear when test execution
+                  history is available.
+                </p>
+              </div>
+            ) : (
+              <div className="trend-test-list">
+                {flakyTrends.map((test) => {
+                  const points = Array.isArray(test.trend_points)
+                    ? test.trend_points
+                    : [];
+
+                  const latestScore =
+                    test.latest_flakiness_percentage;
+
+                  return (
+                    <div
+                      className="trend-test-card"
+                      key={`${test.project}-${test.framework}-${test.test_id}`}
+                    >
+                      <div className="trend-test-header">
+                        <div>
+                          <h3>{test.test_name}</h3>
+                          <p>
+                            {test.project} · {test.framework} · {test.test_id}
+                          </p>
+                        </div>
+
+                        <div className="trend-latest-score">
+                          <strong>
+                            {latestScore === null ||
+                              latestScore === undefined
+                              ? "N/A"
+                              : `${latestScore}%`}
+                          </strong>
+                          <span>Latest Flakiness</span>
+                        </div>
+                      </div>
+
+                      <div className="trend-summary-grid">
+                        <div>
+                          <span>Total Executions</span>
+                          <strong>{test.total_executions ?? 0}</strong>
+                        </div>
+
+                        <div>
+                          <span>Passed</span>
+                          <strong className="passed-text">
+                            {test.passed ?? 0}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span>Failed</span>
+                          <strong className="failed-text">
+                            {test.failed ?? 0}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span>Overall Trend</span>
+                          <strong
+                            className={`trend-direction ${getTrendClass(
+                              test.overall_trend
+                            )}`}
+                          >
+                            {getTrendLabel(test.overall_trend)}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="trend-chart">
+                        <h4>Flakiness by Execution</h4>
+
+                        <div className="trend-chart-bars">
+                          {points.map((point, index) => {
+                            const score = point.flakiness_percentage;
+                            const hasScore = score !== null && score !== undefined;
+                            const value = hasScore
+                              ? Math.min(100, Math.max(0, Number(score) || 0))
+                              : 0;
+
+                            return (
+                              <div
+                                className="trend-chart-column"
+                                key={`chart-${point.run_id}-${index}`}
+                              >
+                                <strong>
+                                  {hasScore ? `${score}%` : "N/A"}
+                                </strong>
+
+                                <div className="trend-chart-bar-track">
+                                  <div
+                                    className={`trend-chart-bar ${point.status}`}
+                                    style={{
+                                      height: `${value}%`
+                                    }}
+                                  />
+                                </div>
+
+                                <span>{point.run_id}</span>
+                                <small>{point.status}</small>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <p className="trend-chart-note">
+                          Lower flakiness indicates better test stability.
+                        </p>
+                      </div>
+
+                      <div className="trend-timeline">
+                        <h4>Execution Trend</h4>
+
+                        {points.length === 0 ? (
+                          <p>No execution trend points available.</p>
+                        ) : (
+                          points.map((point, index) => {
+                            const score = point.flakiness_percentage;
+                            const hasScore =
+                              score !== null && score !== undefined;
+
+                            const safeScore = hasScore
+                              ? Math.min(
+                                100,
+                                Math.max(0, Number(score) || 0)
+                              )
+                              : 0;
+
+                            return (
+                              <div
+                                className="trend-point"
+                                key={`${point.run_id}-${index}`}
+                              >
+                                <div className="trend-point-header">
+                                  <div>
+                                    <strong>{point.run_id}</strong>
+                                    <span>{point.created_at}</span>
+                                  </div>
+
+                                  <div className="trend-point-meta">
+                                    <span
+                                      className={`history-status ${point.status}`}
+                                    >
+                                      {point.status}
+                                    </span>
+
+                                    <strong>
+                                      {hasScore ? `${score}%` : "N/A"}
+                                    </strong>
+                                  </div>
+                                </div>
+
+                                <div className="trend-score-track">
+                                  <div
+                                    className="trend-score-fill"
+                                    style={{
+                                      width: `${safeScore}%`
+                                    }}
+                                  />
+                                </div>
+
+                                <div className="trend-point-footer">
+                                  <span>
+                                    Executions: {point.total_executions ?? 0}
+                                  </span>
+
+                                  <span>
+                                    Passed: {point.passed ?? 0}
+                                  </span>
+
+                                  <span>
+                                    Failed: {point.failed ?? 0}
+                                  </span>
+
+                                  <span
+                                    className={`trend-direction ${getTrendClass(
+                                      point.trend_direction
+                                    )}`}
+                                  >
+                                    {getTrendLabel(point.trend_direction)}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="trend-interpretation">
+                      <strong>Trend Interpretation:</strong>{" "}
+                      {test.overall_trend === "improving"
+                        ? "Recent executions indicate improving stability. Continue monitoring before confirming the test is stable."
+                        : test.overall_trend === "worsening"
+                          ? "The test is showing declining stability. Further investigation is recommended."
+                          : test.overall_trend === "stable"
+                            ? "The test stability has remained relatively consistent across executions."
+                            : test.overall_trend === "baseline"
+                              ? "Baseline established. No previous execution is available for comparison."
+                              : "Insufficient execution history to identify a reliable stability trend."}
+                    </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+            
+{/* Flaky Test Root Cause Correlation */}
+<section className="correlation-section"  hidden={activeSubMenu !== "root-cause-correlation"}>
+  <div className="section-header">
+    <div>
+      <h2>Flaky Test Root Cause</h2>
+      <p>
+        Identify unstable tests and understand their probable failure reasons.
+      </p>
+    </div>
+  </div>
+
+  {correlationLoading ? (
+    <p>Loading flaky test root cause...</p>
+  ) : correlationError ? (
+    <p className="error-message">{correlationError}</p>
+  ) : !correlationData ||
+    !Array.isArray(correlationData.flaky_tests) ||
+    correlationData.flaky_tests.length === 0 ? (
+    <p>No flaky tests found for the selected filters.</p>
+  ) : (
+    <>
+      <div className="correlation-summary">
+        <span>
+          Total Flaky Tests:{" "}
+          <strong>{correlationData.total_flaky_tests ?? 0}</strong>
+        </span>
+
+        <span>
+          Correlated Tests:{" "}
+          <strong>{correlationData.correlated_tests_count ?? 0}</strong>
+        </span>
+      </div>
+
+      <div className="correlation-list">
+        {correlationData.flaky_tests.map((test, index) => {
+          const failure = test.failure_details?.[0];
+
+          return (
+            <div
+              className="correlation-card"
+              key={`${test.project}-${test.framework}-${test.test_id}-${index}`}
+            >
+              <h3>{test.test_name || test.test_id}</h3>
+
+              <p>
+                <strong>Test ID:</strong> {test.test_id}
+              </p>
+
+              <p>
+                <strong>Project:</strong> {test.project}
+                {" | "}
+                <strong>Framework:</strong> {test.framework}
+              </p>
+
+              <p>
+                <strong>Flakiness:</strong>{" "}
+                {test.flakiness_percentage ?? 0}%
+                {" | "}
+                <strong>Executions:</strong>{" "}
+                {test.total_executions ?? 0}
+              </p>
+
+              {failure ? (
+                <>
+                  <p>
+                    <strong>Probable Cause:</strong>{" "}
+                    {failure.probable_cause || "Not identified"}
+                  </p>
+
+                  <p>
+                    <strong>Recommended Action:</strong>{" "}
+                    {failure.recommendation || "Further investigation required."}
+                  </p>
+                </>
+              ) : (
+                <p>No matching failure details available.</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  )}
+</section>
+
+          {/* Root Cause Intelligence */}
+          <section className="root-cause-section" hidden={activeSubMenu !== "root-cause-analysis"}>
+            <div className="section-header">
+              <div>
+                <h2>Test Failure Root Cause Intelligence</h2>
+                <p>
+                  Identify recurring failure patterns, probable causes
+                  and recommended corrective actions.
+                </p>
+              </div>
+            </div>
+
+            {rootCauseLoading ? (
+              <p>Loading root cause intelligence...</p>
+            ) : rootCauseError ? (
+              <p className="error-message">{rootCauseError}</p>
+            ) : !rootCauseData ? (
+              <p>No root cause data available.</p>
+            ) : (
+              <>
+                <div className="root-cause-summary">
+                  <div className="summary-card">
+                    <h3>Total Failures Analyzed</h3>
+                    <strong>
+                      {rootCauseData.total_failures_analyzed ?? 0}
+                    </strong>
+                  </div>
+
+                  <div className="summary-card">
+                    <h3>Root Cause Groups</h3>
+                    <strong>
+                      {rootCauseData.analyzed_failure_groups ?? 0}
+                    </strong>
+                  </div>
+
+                  <div className="summary-card">
+                    <h3>Incomplete Failures</h3>
+                    <strong>
+                      {rootCauseData.incomplete_failures ?? 0}
+                    </strong>
+                  </div>
+
+                  <div className="summary-card">
+                    <h3>High Severity Groups</h3>
+                    <strong>
+                      {rootCauseData.high_severity_groups ?? 0}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="root-cause-categories">
+                  <h3>Failure Category Distribution</h3>
+
+                  {Object.entries(
+                    rootCauseData.category_distribution || {}
+                  ).length === 0 ? (
+                    <p>No categorized failures available.</p>
+                  ) : (
+                    Object.entries(
+                      rootCauseData.category_distribution || {}
+                    ).map(([category, count]) => (
+                      <div
+                        className="root-cause-category"
+                        key={category}
+                      >
+                        <span>{category}</span>
+                        <strong>{count}</strong>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="root-cause-groups">
+                  
+                      <h3>Root Cause Analysis</h3>
+
+                      {!rootCauseData.root_cause_groups?.length ? (
+                        <p>No failure patterns identified.</p>
+                      ) : (
+                        rootCauseData.root_cause_groups.map((group) => (
+                          <div
+                            className="root-cause-card"
+                            key={group.fingerprint}
+                          >
+                            <div className="root-cause-card-header">
+                              <div>
+                                <h4>
+                                  {group.failure_category} -{" "}
+                                  {group.occurrence_count} Occurrences
+                                </h4>
+
+                                <p>
+                                  Framework:{" "}
+                                  {group.frameworks?.join(", ") || "Unknown"}
+                                </p>
+                              </div>
+
+                              <span className={`severity-badge ${group.severity}`}>
+                                {group.severity}
+                              </span>
+                            </div>
+
+                            {/* Root Cause Metrics */}
+                            <div className="root-cause-metrics">
+                              <span>
+                                Confidence:{" "}
+                                {(Number(group.confidence) * 100 || 0).toFixed(0)}%
+                              </span>
+
+                              <span>
+                                Projects: {group.projects?.length || 0}
+                              </span>
+
+                              <span>
+                                Affected Tests:{" "}
+                                {group.affected_test_count ??
+                                  group.affected_tests?.length ??
+                                  0}
+                              </span>
+
+                              <span>
+                                Occurrences: {group.occurrence_count || 0}
+                              </span>
+                            </div>
+
+                            {/* Recurrence Status */}
+                            <div className="root-cause-detail">
+                              <strong>Recurrence Status</strong>
+
+                              <p>
+                                {group.recurring
+                                  ? "Recurring - This failure pattern has appeared multiple times."
+                                  : "Not recurring yet - Only one occurrence detected."}
+                              </p>
+                            </div>
+
+                            {/* Timeline */}
+                            <div className="root-cause-timeline">
+                              <div>
+                                <strong>First Seen</strong>
+                                <p>{group.first_seen || "Not available"}</p>
+                              </div>
+
+                              <div>
+                                <strong>Last Seen</strong>
+                                <p>{group.last_seen || "Not available"}</p>
+                              </div>
+                            </div>
+
+                            {/* Probable Cause */}
+                            <div className="root-cause-detail">
+                              <strong>Probable Cause</strong>
+                              <p>{group.probable_cause || "Not available"}</p>
+                            </div>
+
+                            {/* Recommended Action */}
+                            <div className="root-cause-detail">
+                              <strong>Recommended Action</strong>
+                              <p>{group.recommendation || "Not available"}</p>
+                            </div>
+
+                            <button
+                              type="button"
+                              className="root-cause-expand-button"
+                              onClick={() =>
+                                setExpandedRootCause(
+                                  expandedRootCause === group.fingerprint
+                                    ? null
+                                    : group.fingerprint
+                                )
+                              }
+                            >
+                              {expandedRootCause === group.fingerprint
+                                ? "Hide Details"
+                                : "View Root Cause Details"}
+                            </button>
+
+                            {expandedRootCause === group.fingerprint && (
+                              <div className="root-cause-expanded">
+
+                                {/* Detailed Root Cause */}
+                                <div>
+                                  <strong>Detailed Root Cause</strong>
+                                  <p>{group.root_cause || "Not available"}</p>
+                                </div>
+
+                                {/* Normalized Error */}
+                                <div>
+                                  <strong>Normalized Error</strong>
+                                  <p className="root-cause-error">
+                                    {group.normalized_error || "Not available"}
+                                  </p>
+                                </div>
+
+                                {/* Framework Insight */}
+                                <div>
+                                  <strong>Framework Insight</strong>
+                                  <p>
+                                    {group.framework_insight || "Not available"}
+                                  </p>
+                                </div>
+
+                                {/* Project-wise Recurrence */}
+                                <div>
+                                  <strong>Project-wise Recurrence</strong>
+
+                                  {Object.entries(
+                                    group.recurrence_by_project || {}
+                                  ).length === 0 ? (
+                                    <p>No project recurrence data available.</p>
+                                  ) : (
+                                    Object.entries(
+                                      group.recurrence_by_project
+                                    ).map(([projectName, count]) => (
+                                      <div
+                                        className="root-cause-run"
+                                        key={projectName}
+                                      >
+                                        <strong>{projectName}</strong>
+                                        <span>{count} Occurrences</span>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+
+                                {/* Affected Tests */}
+                                <div>
+                                  <strong>Affected Tests</strong>
+
+                                  {(group.affected_tests || []).length === 0 ? (
+                                    <p>No affected test details available.</p>
+                                  ) : (
+                                    group.affected_tests.map((test, index) => (
+                                      <div
+                                        className="root-cause-run"
+                                        key={`${test.project}-${test.test_id}-${index}`}
+                                      >
+                                        <strong>
+                                          {test.test_id || "No Test ID"}
+                                        </strong>
+                                        <span>
+                                          {test.test_name || "Unnamed Test"}
+                                        </span>
+                                        <span>
+                                          Project: {test.project || "Unknown"}
+                                        </span>
+                                        <span>
+                                          Occurrences: {test.occurrence_count ?? "N/A"}
+                                        </span>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+
+                                {/* Debugging Steps */}
+                                <div>
+                                  <strong>Debugging Steps</strong>
+
+                                  <ol>
+                                    {(group.debugging_steps || []).map(
+                                      (step, index) => (
+                                        <li key={index}>{step}</li>
+                                      )
+                                    )}
+                                  </ol>
+                                </div>
+
+                                {/* Original Error Evidence */}
+                                <div>
+                                  <strong>Original Error Evidence</strong>
+
+                                  {(group.error_examples || []).length === 0 ? (
+                                    <p>No original error examples available.</p>
+                                  ) : (
+                                    group.error_examples.map((example, index) => (
+                                      <div
+                                        className="root-cause-evidence"
+                                        key={`${example.run_id}-${index}`}
+                                      >
+                                        <p>
+                                          <strong>Test:</strong>{" "}
+                                          {example.test_name || example.test_id || "Unknown"}
+                                        </p>
+
+                                        <p>
+                                          <strong>Run ID:</strong>{" "}
+                                          {example.run_id || "Unknown"}
+                                        </p>
+
+                                        <p>
+                                          <strong>Status:</strong>{" "}
+                                          {example.status || "Unknown"}
+                                        </p>
+
+                                        <p>
+                                          <strong>Error Message:</strong>
+                                        </p>
+
+                                        <pre>
+                                          {example.error_message || "No error message stored"}
+                                        </pre>
+
+                                        {example.stack_trace && (
+                                          <details>
+                                            <summary>View Stack Trace</summary>
+                                            <pre>{example.stack_trace}</pre>
+                                          </details>
+                                        )}
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+
+                                {/* Affected Test Runs */}
+                                <div>
+                                  <strong>Affected Test Runs</strong>
+
+                                  {(group.runs || []).map((run, index) => (
+                                    <div
+                                      className="root-cause-run"
+                                      key={`${run.run_id}-${index}`}
+                                    >
+                                      <strong>{run.run_id}</strong>
+                                      <span>{run.project}</span>
+                                      <span>{run.status}</span>
+                                      <small>{run.created_at}</small>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                {/* Failure Fingerprint */}
+                                <div>
+                                  <strong>Failure Fingerprint</strong>
+                                  <p className="root-cause-fingerprint">
+                                    {group.fingerprint}
+                                  </p>
+                                </div>
+
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+
+                <p className="root-cause-note">
+                  Note: Root causes are rule-based hypotheses derived
+                  from available failure evidence, not confirmed diagnoses.
+                </p>
+              </>
+            )}
+          </section>
+
+
+          {/* Recent Test Runs */}
+          <section className="runs-section" hidden={activeSubMenu !== "recent-runs"}>
+
+            <h2>Recent Test Runs</h2>
+            
+            {filteredRuns.length === 0 ? (
+              <p>
+               No test runs found for the selected filters or search.
+              </p>
+            ) : (
+              <div className="table-container">
+                <table className="runs-table">
+
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th>Run ID</th>
+                      <th>Framework</th>
+                      <th>Environment</th>
+                      <th>Total Tests</th>
+                      <th>Passed</th>
+                      <th>Failed</th>
+                      <th>Skipped</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {paginatedRuns.map((run, index) => (
+                      <tr
+                        key={`${getProject(run)}-${getRunId(run)}-${index}`}
+                      >
+                        <td>{getProject(run)}</td>
+                        <td>{getRunId(run)}</td>
+                        <td>{run.framework ?? "N/A"}</td>
+                        <td>{run.environment ?? "N/A"}</td>
+
+                        <td>
+                          {run.total_tests ?? run.total ?? "N/A"}
+                        </td>
+
+                        <td>
+                          {run.passed ?? run.passed_tests ?? 0}
+                        </td>
+
+                        <td>
+                          {run.failed ?? run.failed_tests ?? 0}
+                        </td>
+
+                        <td>
+                          {run.skipped ?? run.skipped_tests ?? 0}
+                        </td>
+
+                        <td>
+                          <button
+                            className="view-button"
+                            onClick={() => viewTestDetails(run)}
+                          >
+                            {isSelected(run)
+                              ? "Hide Tests"
+                              : "View Tests"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+
+                </table>
+                <div className="pagination-container">
+                  <p>
+                    Showing <strong>{startRecord}-{endRecord}</strong> of{" "}
+                    <strong>{totalRuns}</strong> test runs
+                  </p>
+
+                  <div className="pagination-buttons">
+                    <button
+                      type="button"
+                      disabled={currentPage === 1}
+                      onClick={() => setCurrentPage((page) => page - 1)}
+                    >
+                      Previous
+                    </button>
+
+                    <span>
+                      Page {currentPage} of {totalPages}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((page) => page + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+          </section>
+
+          {/* Test Details */}
+         {activeSubMenu === "test-details" && !selectedRun && (
+              <p>
+                Select a test run from Recent Test Runs to view its details.
+              </p>
+            )}
+
+            {activeSubMenu === "test-details" && selectedRun && (
+              <section className="test-details-section">
+
+              <h2>Test Results</h2>
+              <p>
+                <strong>Run Timestamp:</strong>{" "}
+                {selectedRun.created_at
+                  ? new Date(selectedRun.created_at).toLocaleString()
+                  : "Not available"}
+              </p>
+              <p>
+                <strong>Project:</strong>{" "}
+                {getProject(selectedRun)}
+              </p>
+
+              <p>
+                <strong>Run ID:</strong>{" "}
+                {getRunId(selectedRun)}
+              </p>
+
+              <p>
+                <strong>Framework:</strong>{" "}
+                {selectedRun.framework ?? "N/A"}
+              </p>
+
+              {detailsLoading && (
+                <p>Loading test results...</p>
+              )}
+
+              {detailsError && (
+                <div className="error-message">
+                  {detailsError}
+                </div>
+              )}
+
+              {!detailsLoading && !detailsError && (
+                <>
+
+                  <div className="failure-summary">
+                    <div>
+                      <strong>Failure Analysis</strong>
+
+                      <p>
+                        {failureCount} failed, error, timed-out, or flaky
+                        test(s) in this run.
+                      </p>
+                    </div>
+                  </div>
+
+                  {filteredTestDetails.length === 0 ? (
+                    <p>No tests match the selected status.</p>
+                  ) : (
+                    <div className="table-container">
+                      <table className="tests-table">
+
+                        <thead>
+  <tr>
+    <th>Test ID</th>
+    <th>Test Name</th>
+    <th>RTM Test Case Key</th>
+    <th>Status</th>
+    <th>Duration (ms)</th>
+    <th>Retry Count</th>
+    <th>Analysis</th>
+  </tr>
+</thead>
+
+                        <tbody>
+                          {filteredTestDetails.map((test, index) => {
+                            const testId =
+                              test.test_id ??
+                              test.id ??
+                              `${test.name}-${index}`;
+
+                            const isFailure = isFailureStatus(
+                              test.status
+                            );
+
+                            const backendAnalysis = isFailure
+                              ? runAnalyses.find(
+                                (item) =>
+                                  String(item.test_id) ===
+                                  String(test.test_id)
+                              )
+                              : null;
+
+                            const analysis = isFailure
+                              ? buildFailureAnalysis(
+                                test,
+                                backendAnalysis
+                              )
+                              : null;
+
+                            return (
+                              <React.Fragment key={testId}>
+
+                                <tr>
+                                  <td>
+                                    {test.test_id ?? test.id ?? "Not available"}
+                                  </td>
+
+                                  <td>
+                                    {test.test_name ??
+                                      test.name ??
+                                      "Unnamed Test"}
+                                  </td>
+
+                                  <td>
+                                    {test.rtm_test_case_key ?? "Not mapped"}
+                                  </td>
+
+                                  <td>
+                                    <span
+                                      className={`status-badge ${String(
+                                        test.status ?? "unknown"
+                                      ).toLowerCase()}`}
+                                    >
+                                      {test.status ?? "unknown"}
+                                    </span>
+                                  </td>
+
+                                  <td>
+                                    {test.duration_ms ?? 0}
+                                  </td>
+
+                                  <td>
+                                    {test.retry_count ?? 0}
+                                  </td>
+
+                                  <td>
+                                    {isFailure ? (
+                                      <button
+                                        className="failure-toggle"
+                                        onClick={() =>
+                                          toggleFailureDetails(testId)
+                                        }
+                                      >
+                                        {expandedFailure === testId
+                                          ? "Hide Analysis"
+                                          : "View Analysis"}
+                                      </button>
+                                    ) : (
+                                      "-"
+                                    )}
+                                  </td>
+                                </tr>
+
+                                {expandedFailure === testId &&
+                                  isFailure && (
+                                    <tr>
+                                      <td colSpan={7} className="failure-details-cell">
+                                        <div className="failure-analysis">
+
+                                          <h3>Failure Details</h3>
+
+                                          <div className="failure-insights">
+
+                                            <h4>
+                                              Backend Failure Intelligence
+                                            </h4>
+
+                                            <p>
+                                              <strong>Failure Type:</strong>{" "}
+                                              {analysis.type}
+                                            </p>
+
+                                            <p>
+                                              <strong>Severity:</strong>{" "}
+                                              {analysis.severity}
+                                            </p>
+
+                                            <p>
+                                              <strong>Root Cause:</strong>{" "}
+                                              {analysis.rootCause}
+                                            </p>
+
+                                            <p>
+                                              <strong>Possible Reason:</strong>{" "}
+                                              {analysis.possibleReason}
+                                            </p>
+
+                                            <p>
+                                              <strong>Recommended Action:</strong>{" "}
+                                              {analysis.recommendation}
+                                            </p>
+
+                                            <p>
+                                              <strong>Expected Value:</strong>{" "}
+                                              {analysis.expectedValue}
+                                            </p>
+
+                                            <p>
+                                              <strong>Actual Value:</strong>{" "}
+                                              {analysis.actualValue}
+                                            </p>
+
+                                            <p>
+                                              <strong>Source Location:</strong>{" "}
+                                              {analysis.sourceLocation}
+                                            </p>
+
+                                            <p>
+                                              <strong>Line:</strong>{" "}
+                                              {analysis.lineNumber}
+                                            </p>
+
+                                            <p>
+                                              <strong>Column:</strong>{" "}
+                                              {analysis.columnNumber}
+                                            </p>
+
+                                            <hr />
+
+                                            <h4>Debugging Steps</h4>
+
+                                            {analysis.debuggingSteps.length > 0 ? (
+                                              <ol>
+                                                {analysis.debuggingSteps.map(
+                                                  (step, stepIndex) => (
+                                                    <li key={stepIndex}>
+                                                      {step}
+                                                    </li>
+                                                  )
+                                                )}
+                                              </ol>
+                                            ) : (
+                                              <p>Not available</p>
+                                            )}
+
+                                            <p>
+                                              <strong>Framework Insight:</strong>{" "}
+                                              {analysis.frameworkInsight}
+                                            </p>
+
+                                            <p>
+                                              <strong>Confidence:</strong>{" "}
+                                              {analysis.confidence !== undefined &&
+                                                analysis.confidence !== null
+                                                ? `${(
+                                                  Number(analysis.confidence) *
+                                                  100
+                                                ).toFixed(0)}%`
+                                                : "Not available"}
+                                            </p>
+
+                                            <p>
+                                              <strong>Analysis Type:</strong>{" "}
+                                              {analysis.analysisType}
+                                            </p>
+
+                                            <p>
+                                              <em>
+                                                Root cause and recommendations
+                                                are rule-based suggestions and
+                                                should be verified against the
+                                                application logs and test evidence.
+                                              </em>
+                                            </p>
+
+                                          </div>
+
+                                          <p>
+                                              <strong>Reported Category:</strong>{" "}
+                                              {analysis.reportedCategory}
+                                            </p>
+
+                                            <p>
+                                              <strong>Intelligence Classification:</strong>{" "}
+                                              {analysis.type}
+                                            </p>
+
+                                          <p>
+                                            <strong>Retry Count:</strong>{" "}
+                                            {test.retry_count ?? 0}
+                                          </p>
+
+                                          <div className="failure-message">
+                                            <strong>Error Message</strong>
+
+                                            <pre>
+                                              {cleanErrorText(
+                                                test.error_message
+                                              ) ||
+                                                "No error message available."}
+                                            </pre>
+                                          </div>
+
+                                          <div className="stack-trace">
+                                            <strong>Stack Trace</strong>
+
+                                            <pre>
+                                              {cleanErrorText(
+                                                test.stack_trace
+                                              ) ||
+                                                "No stack trace available."}
+                                            </pre>
+                                          </div>
+
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  )}
+
+                              </React.Fragment>
+                            );
+                          })}
+                        </tbody>
+
+                      </table>
+                    </div>
+                  )}
+
+                </>
+              )}
+
+            </section>
+          )}
+       </main>
+  </div>
+)}
+</div>
+  );
+}
+
+export default App;
+
+
