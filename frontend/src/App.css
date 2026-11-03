@@ -1623,4 +1623,522 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+/* =====================================
+   DASHBOARD OVERVIEW
+===================================== */
 
+.dashboard-health-section,
+.dashboard-framework-section,
+.dashboard-recent-runs-section,
+.dashboard-recent-failures-section {
+  margin: 24px 0;
+  padding: 22px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.dashboard-health-section h2,
+.dashboard-framework-section h2,
+.dashboard-recent-runs-section h2,
+.dashboard-recent-failures-section h2 {
+  margin: 0 0 20px;
+  color: #1e293b;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.dashboard-health-section .summary-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+
+.dashboard-health-section .summary-card {
+  border-radius: 10px;
+  background: #f8fafc;
+  box-shadow: none;
+}
+
+.dashboard-health-section .summary-card:nth-child(1) h2 {
+  color: #16a34a;
+}
+
+.dashboard-health-section .summary-card:nth-child(2) h2 {
+  color: #dc2626;
+}
+
+.dashboard-health-section .summary-card:nth-child(3) h2 {
+  color: #d97706;
+}
+
+.dashboard-health-section > p {
+  margin: 16px 0 0;
+  padding: 14px;
+  background: #eff6ff;
+  border-radius: 8px;
+  color: #1e40af;
+  font-size: 14px;
+}
+
+.dashboard-framework-section .runs-table,
+.dashboard-recent-runs-section .runs-table,
+.dashboard-recent-failures-section .runs-table {
+  min-width: 750px;
+}
+
+.dashboard-framework-section .runs-table th,
+.dashboard-recent-runs-section .runs-table th,
+.dashboard-recent-failures-section .runs-table th {
+  background: #f1f5f9;
+}
+
+.dashboard-recent-failures-section {
+  border-left: 4px solid #dc2626;
+}
+
+.dashboard-recent-failures-section h2 {
+  color: #b91c1c;
+}
+
+.dashboard-recent-runs-section,
+.dashboard-recent-failures-section {
+  overflow: hidden;
+}
+
+/* Dashboard responsive layout */
+@media (max-width: 768px) {
+  .dashboard-health-section,
+  .dashboard-framework-section,
+  .dashboard-recent-runs-section,
+  .dashboard-recent-failures-section {
+    padding: 15px;
+    margin: 16px 0;
+  }
+
+  .dashboard-health-section .summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+/* Dashboard Pass / Fail Distribution */
+
+.dashboard-distribution-section {
+  margin: 24px 0;
+  padding: 22px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.dashboard-distribution-section h2 {
+  margin: 0 0 18px;
+  color: #1e293b;
+  font-size: 19px;
+}
+
+.distribution-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  color: #64748b;
+  font-size: 14px;
+}
+
+.distribution-summary strong {
+  color: #1e293b;
+}
+
+.distribution-track {
+  display: flex;
+  width: 100%;
+  height: 22px;
+  overflow: hidden;
+  background: #e2e8f0;
+  border-radius: 20px;
+}
+
+.distribution-segment {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.distribution-segment.passed,
+.passed-dot {
+  background: #16a34a;
+}
+
+.distribution-segment.failed,
+.failed-dot {
+  background: #dc2626;
+}
+
+.distribution-segment.skipped,
+.skipped-dot {
+  background: #d97706;
+}
+
+.distribution-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+  margin-top: 16px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.distribution-legend span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  display: inline-block;
+  border-radius: 50%;
+}
+
+@media (max-width: 600px) {
+  .distribution-summary {
+    flex-direction: column;
+  }
+
+  .distribution-legend {
+    gap: 12px;
+  }
+}
+/* =====================================
+   DASHBOARD FRAMEWORK COMPARISON
+===================================== */
+
+.dashboard-comparison-section {
+  margin: 24px 0;
+  padding: 22px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.dashboard-comparison-section h2 {
+  margin: 0 0 20px;
+  color: #1e293b;
+  font-size: 19px;
+}
+
+.framework-comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.framework-comparison-card {
+  padding: 20px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.framework-comparison-card h3 {
+  margin: 0 0 16px;
+  color: #334155;
+  font-size: 16px;
+}
+
+.framework-pass-rate {
+  margin-bottom: 14px;
+  color: #15803d;
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.framework-pass-rate span {
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.framework-progress-track {
+  display: flex;
+  width: 100%;
+  height: 13px;
+  overflow: hidden;
+  background: #e2e8f0;
+  border-radius: 20px;
+}
+
+.framework-progress-passed {
+  background: #16a34a;
+}
+
+.framework-progress-failed {
+  background: #dc2626;
+}
+
+.framework-progress-skipped {
+  background: #d97706;
+}
+
+.framework-comparison-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.framework-comparison-metrics div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.framework-comparison-metrics span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.framework-comparison-metrics strong {
+  color: #1e293b;
+  font-size: 19px;
+}
+
+.framework-comparison-metrics .framework-passed-text {
+  color: #16a34a;
+}
+
+.framework-comparison-metrics .framework-failed-text {
+  color: #dc2626;
+}
+
+.framework-comparison-metrics .framework-skipped-text {
+  color: #d97706;
+}
+
+@media (max-width: 768px) {
+  .framework-comparison-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .framework-comparison-card {
+    padding: 15px;
+  }
+}
+/* Dashboard Execution Health Intelligence */
+
+.dashboard-health-status {
+  margin-top: 18px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid;
+}
+
+.health-status-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.dashboard-health-status strong {
+  font-size: 22px;
+}
+
+.dashboard-health-status p {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.dashboard-health-status.healthy {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #15803d;
+}
+
+.dashboard-health-status.warning {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+
+.dashboard-health-status.critical {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.dashboard-health-status.no-data {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+/* Dashboard Failure Rate Intelligence */
+
+.dashboard-failure-intelligence {
+  margin: 24px 0;
+  padding: 22px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.dashboard-failure-intelligence h2 {
+  margin: 0 0 20px;
+  color: #1e293b;
+  font-size: 19px;
+}
+
+.failure-intelligence-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.failure-intelligence-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 18px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.failure-intelligence-card span {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.failure-intelligence-card strong {
+  font-size: 27px;
+}
+
+.failure-intelligence-card small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.failure-rate-value {
+  color: #dc2626;
+}
+
+.skipped-rate-value {
+  color: #d97706;
+}
+
+.passed-rate-value {
+  color: #16a34a;
+}
+
+@media (max-width: 768px) {
+  .failure-intelligence-grid {
+    grid-template-columns: 1fr;
+  }
+}
+/* Dashboard Failure Trend Analysis */
+.dashboard-trend-section {
+  margin: 24px 0;
+  padding: 22px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.dashboard-trend-section h2 {
+  margin: 0 0 8px;
+  color: #1e293b;
+  font-size: 19px;
+}
+
+.dashboard-trend-description {
+  margin: 0 0 20px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.dashboard-trend-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.dashboard-trend-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 18px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.dashboard-trend-card span {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.dashboard-trend-card strong {
+  color: #1e293b;
+  font-size: 27px;
+}
+
+.dashboard-trend-card small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.dashboard-trend-status {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid;
+  border-radius: 10px;
+}
+
+.dashboard-trend-status span {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.dashboard-trend-status strong {
+  font-size: 21px;
+}
+
+.dashboard-trend-status p {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.dashboard-trend-status.improving {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #15803d;
+}
+
+.dashboard-trend-status.worsening {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.dashboard-trend-status.stable {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.dashboard-trend-status.insufficient-data {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+@media (max-width: 768px) {
+  .dashboard-trend-grid {
+    grid-template-columns: 1fr;
+  }
+}

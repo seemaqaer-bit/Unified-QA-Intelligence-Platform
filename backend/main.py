@@ -7,6 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from requirement_intelligence import analyze_requirements
 from rtm_gap_analyzer import analyze_rtm_gaps
+from uuid import uuid4
+from api_automation_engine import execute_api_test, redact_secrets
 
 
 from failure_analyzer import analyze_failure
@@ -61,6 +63,41 @@ class TestRun(BaseModel):
     framework: str = Field(min_length=1)
     environment: str
     tests: list[TestResult]
+class APIExecutionRequest(BaseModel):
+    project: str = Field(min_length=1)
+    environment: str = "QA"
+
+    run_id: str | None = None
+
+    test_id: str = "API-TEST-001"
+    name: str = "API Automation Test"
+
+    method: Literal[
+        "GET", "POST", "PUT", "PATCH", "DELETE"
+    ] = "GET"
+
+    url: str = Field(min_length=1)
+
+    headers: dict[str, str] = Field(default_factory=dict)
+    query_params: dict[str, Any] = Field(default_factory=dict)
+
+    auth: dict[str, Any] = Field(default_factory=dict)
+
+    json_body: Any = None
+    body: str | None = None
+
+    timeout_seconds: float = Field(
+        default=15,
+        gt=0,
+        le=120
+    )
+
+    assertions: list[dict[str, Any]] = Field(
+        default_factory=list
+    )
+
+    rtm_test_case_key: str | None = None
+
 class FailureAnalysisRequest(BaseModel):
     framework: str
     error_message: str
@@ -306,6 +343,70 @@ initialize_database()
 def health():
     return {"status": "healthy"}
 
+@app.post("/api/api-automation/execute")
+def execute_api_automation(request: APIExecutionRequest):
+
+    # Generate a unique run ID if not supplied.
+    run_id = request.run_id or f"API-RUN-{uuid4().hex[:12]}"
+
+    # Convert request model into engine configuration.
+    config = request.dict(exclude_none=True)
+
+    config.pop("project", None)
+    config.pop("environment", None)
+    config.pop("run_id", None)
+    config.pop("rtm_test_case_key", None)
+
+    # Execute API test.
+    result = execute_api_test(config)
+
+    # Extra secret masking before returning results.
+    def sanitize_output(value):
+        if isinstance(value, str):
+            return redact_secrets(value, config)
+
+        if isinstance(value, list):
+            return [sanitize_output(item) for item in value]
+
+        if isinstance(value, dict):
+            return {
+                key: sanitize_output(item)
+                for key, item in value.items()
+            }
+
+        return value
+
+    result = sanitize_output(result)
+
+    # Convert engine output into the existing TestResult model.
+    test_result = TestResult(
+        test_id=result["test_id"],
+        name=result["name"],
+        status=result["status"],
+        duration_ms=result["duration_ms"],
+        retry_count=result["retry_count"],
+        failure_category=result["failure_category"],
+        error_message=result["error_message"],
+        stack_trace=result["stack_trace"],
+        rtm_test_case_key=request.rtm_test_case_key
+    )
+
+    # Reuse the existing database ingestion endpoint.
+    run_payload = TestRun(
+        project=request.project,
+        run_id=run_id,
+        framework="api",
+        environment=request.environment,
+        tests=[test_result]
+    )
+
+    saved_result = ingest_test_run(run_payload)
+
+    return {
+        "message": "API test execution completed",
+        "execution": result,
+        "database": saved_result
+    }
 
 @app.post("/api/test-runs")
 def ingest_test_run(run: TestRun):
@@ -2154,14 +2255,18 @@ def get_rtm_coverage(project: str | None = None):
                 ac.requirement_id,
                 ac.criterion_key,
                 ac.description,
-                COUNT(DISTINCT m.test_case_id) AS mapped_test_cases
+                COUNT(DISTINCT tc.id) AS mapped_test_cases
             FROM acceptance_criteria ac
             JOIN requirements r
                 ON r.id = ac.requirement_id
             LEFT JOIN requirement_test_case_map m
                 ON m.acceptance_criteria_id = ac.id
+            LEFT JOIN rtm_test_cases tc
+                ON tc.id = m.test_case_id
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(r.project))
             WHERE 1 = 1
         """
+
         criteria_params = []
 
         if project:
@@ -2182,14 +2287,18 @@ def get_rtm_coverage(project: str | None = None):
 
         # 3. Fetch requirement-level mappings
         direct_mapping_query = """
-            SELECT
-                m.requirement_id,
-                COUNT(DISTINCT m.test_case_id) AS mapped_test_cases
-            FROM requirement_test_case_map m
-            JOIN requirements r
-                ON r.id = m.requirement_id
-            WHERE m.acceptance_criteria_id IS NULL
-        """
+                SELECT
+                    m.requirement_id,
+                    COUNT(DISTINCT tc.id) AS mapped_test_cases
+                FROM requirement_test_case_map m
+                JOIN requirements r
+                    ON r.id = m.requirement_id
+                JOIN rtm_test_cases tc
+                    ON tc.id = m.test_case_id
+                    AND LOWER(TRIM(tc.project)) = LOWER(TRIM(r.project))
+                WHERE m.acceptance_criteria_id IS NULL
+            """
+
         direct_mapping_params = []
 
         if project:
@@ -2235,18 +2344,21 @@ def get_rtm_coverage(project: str | None = None):
 
         # 5. Fetch scenario type distribution
         scenario_query = """
-            SELECT
-                tc.scenario_type,
-                COUNT(DISTINCT tc.id) AS total_test_cases,
-                COUNT(DISTINCT CASE
-                    WHEN m.test_case_id IS NOT NULL
-                    THEN tc.id
-                END) AS mapped_test_cases
-            FROM rtm_test_cases tc
-            LEFT JOIN requirement_test_case_map m
-                ON m.test_case_id = tc.id
-            WHERE 1 = 1
-        """
+                SELECT
+                    tc.scenario_type,
+                    COUNT(DISTINCT tc.id) AS total_test_cases,
+                    COUNT(DISTINCT CASE
+                        WHEN r.id IS NOT NULL THEN tc.id
+                    END) AS mapped_test_cases
+                FROM rtm_test_cases tc
+                LEFT JOIN requirement_test_case_map m
+                    ON m.test_case_id = tc.id
+                LEFT JOIN requirements r
+                    ON r.id = m.requirement_id
+                    AND LOWER(TRIM(r.project)) = LOWER(TRIM(tc.project))
+                WHERE 1 = 1
+            """
+
         scenario_params = []
 
         if project:
@@ -2283,15 +2395,36 @@ def get_rtm_coverage(project: str | None = None):
         unmapped_params = []
 
         if project:
-            unmapped_query += """
-                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
-            """
-            unmapped_params.append(project)
+                unmapped_query = """
+                    SELECT
+                        tc.id,
+                        tc.project,
+                        tc.test_case_key,
+                        tc.title,
+                        tc.scenario_type
+                    FROM rtm_test_cases tc
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM requirement_test_case_map m
+                        JOIN requirements r
+                            ON r.id = m.requirement_id
+                        WHERE m.test_case_id = tc.id
+                        AND LOWER(TRIM(r.project)) = LOWER(TRIM(tc.project))
+                    )
+                """
 
-        unmapped_rows = conn.execute(
-            unmapped_query,
-            unmapped_params
-        ).fetchall()
+                unmapped_params = []
+
+                if project:
+                    unmapped_query += """
+                        AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+                    """
+                    unmapped_params.append(project)
+
+                unmapped_rows = conn.execute(
+                    unmapped_query,
+                    unmapped_params
+                ).fetchall()
 
     # 7. Organize acceptance criteria by requirement
     criteria_by_requirement = {}

@@ -217,24 +217,24 @@ function RequirementTraceability() {
 
   // Load all existing mappings
   const loadMappings = useCallback(async () => {
-    try {
-      const response = await fetch(
-        `${API_URL}/api/rtm/mappings`
+  try {
+    const response = await fetch(
+      `${API_URL}/api/rtm/mappings?project=${encodeURIComponent(PROJECT)}`
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        getErrorMessage(data, "Unable to load mappings.")
       );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          getErrorMessage(data, "Unable to load mappings.")
-        );
-      }
-
-      setMappings(data.mappings || []);
-    } catch (error) {
-      setMappingMessage(error.message);
     }
-  }, []);
+
+    setMappings(data.mappings || []);
+  } catch (error) {
+    setMappingMessage(error.message);
+  }
+}, []);
 
   // Load Acceptance Criteria for the mapping section
   const loadMappingAcceptanceCriteria = useCallback(async () => {
@@ -245,7 +245,7 @@ function RequirementTraceability() {
 
     try {
       const response = await fetch(
-        `${API_URL}/api/rtm/acceptance-criteria/${mappingRequirementId}`
+        `${API_URL}/api/rtm/acceptance-criteria/${mappingRequirementId}?project=${encodeURIComponent(PROJECT)}`
       );
 
       const data = await response.json();

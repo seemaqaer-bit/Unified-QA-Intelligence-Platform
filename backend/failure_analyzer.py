@@ -64,14 +64,15 @@ FAILURE_RULES = [
     },
     {
         "category": "assertion",
-        "keywords": [
-            "assertionerror",
-            "assertion failed",
-            "expected",
-            "actual",
-            "toequal",
-            "tobe",
-        ],
+       "keywords": [
+                    "assertionerror",
+                    "assertion failed",
+                    "expected:",
+                    "actual:",
+                    "received:",
+                    "toequal",
+                    "tobe",
+                ],
         "cause": "The actual result did not match the expected result.",
         "recommendation": "Verify expected values, actual application behavior and test assertions.",
         "severity": "medium",
@@ -148,6 +149,54 @@ def analyze_failure(
         "Review framework execution logs, test configuration and environment."
     )
 
+    # Priority 1: Assertion mismatch
+    assertion_indicators = [
+        "assertionerror",
+        "assertion failed",
+        "expected:",
+        "received:",
+        "actual:",
+        "tohavetitle",
+        "toequal",
+        "tobe",
+        "expect("
+    ]
+
+    is_assertion_failure = any(
+        indicator in error_text
+        for indicator in assertion_indicators
+    ) and (
+        "failed" in error_text
+        or "expected:" in error_text
+        or "received:" in error_text
+        or "actual:" in error_text
+    )
+
+    if is_assertion_failure:
+        selected_rule = next(
+            (
+                rule for rule in FAILURE_RULES
+                if rule["category"] == "assertion"
+            ),
+            None
+        )
+
+        if selected_rule:
+            return {
+                "framework": framework,
+                "failure_category": selected_rule["category"],
+                "probable_cause": selected_rule["cause"],
+                "root_cause": selected_rule["cause"],
+                "severity": selected_rule["severity"],
+                "recommendation": selected_rule["recommendation"],
+                "qa_recommendation": selected_rule["recommendation"],
+                "debugging_steps": selected_rule["debugging_steps"],
+                "framework_insight": framework_insight,
+                "confidence": selected_rule["confidence"],
+                "analysis_type": "rule_based",
+            }
+
+    # Priority 2: Existing classification rules
     for rule in FAILURE_RULES:
         if any(keyword in error_text for keyword in rule["keywords"]):
             return {
@@ -164,6 +213,7 @@ def analyze_failure(
                 "analysis_type": "rule_based",
             }
 
+    # Priority 3: Unknown failure fallback
     return {
         "framework": framework,
         "failure_category": "unknown",
@@ -182,3 +232,20 @@ def analyze_failure(
         "confidence": 0.0,
         "analysis_type": "rule_based",
     }
+     
+    # Priority 2 onwards: Existing classification rules
+    for rule in FAILURE_RULES:
+        if any(keyword in error_text for keyword in rule["keywords"]):
+            return {
+                "framework": framework,
+                "failure_category": rule["category"],
+                "probable_cause": rule["cause"],
+                "root_cause": rule["cause"],
+                "severity": rule["severity"],
+                "recommendation": rule["recommendation"],
+                "qa_recommendation": rule["recommendation"],
+                "debugging_steps": rule["debugging_steps"],
+                "framework_insight": framework_insight,
+                "confidence": rule["confidence"],
+                "analysis_type": "rule_based",
+            }

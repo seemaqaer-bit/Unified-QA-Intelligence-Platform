@@ -1,0 +1,110 @@
+@app.post("/api/test-runs")
+def ingest_test_run(run: TestRun):
+
+    counts = {
+        status: sum(
+            1 for test in run.tests
+            if test.status == status
+        )
+        for status in STATUSES
+    }
+
+    total_duration = sum(
+        test.duration_ms for test in run.tests
+    )
+
+    try:
+        with get_connection() as conn:
+
+             # Validate RTM test case references when provided
+            for test in run.tests:
+
+                if test.rtm_test_case_key:
+                    rtm_test_case = conn.execute("""
+                        SELECT id
+                        FROM rtm_test_cases
+                        WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                        AND LOWER(TRIM(test_case_key)) =
+                            LOWER(TRIM(?))
+                    """, (
+                        run.project.strip(),
+                        test.rtm_test_case_key.strip()
+                    )).fetchone()
+
+                    if not rtm_test_case:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                f"RTM test case "
+                                f"'{test.rtm_test_case_key}' "
+                                f"does not exist in project "
+                                f"'{run.project}'."
+                            )
+                        )
+            cursor = conn.execute("""
+            
+                INSERT INTO test_runs (
+                    project, run_id, framework, environment,
+                    total_tests, total_duration_ms
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                run.project,
+                run.run_id,
+                run.framework,
+                run.environment,
+                len(run.tests),
+                total_duration
+            ))
+
+            run_db_id = cursor.lastrowid
+
+            conn.executemany("""
+                INSERT INTO test_results (
+                    run_db_id, test_id, name, status,
+                    duration_ms, retry_count, failure_category,
+                    error_message, stack_trace,
+                    source_file, line_number, column_number,
+                    rtm_test_case_key
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [
+                (
+                    run_db_id,
+                    test.test_id,
+                    test.name,
+                    test.status,
+                    test.duration_ms,
+                    test.retry_count,
+                    test.failure_category,
+                    test.error_message,
+                    test.stack_trace,
+                    test.source_file,
+                    test.line_number,
+                    test.column_number,
+                    test.rtm_test_case_key
+                )
+                for test in run.tests
+            ])
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="This run_id already exists for this project."
+        )
+
+    return {
+        "message": "Test run saved successfully",
+        "run_id": run.run_id,
+        "framework": run.framework,
+        "total_tests": len(run.tests),
+        "results": counts,
+        "total_duration_ms": total_duration
+    }
+
+
+# Updated endpoint: includes individual status counts
+@app.get("/api/test-runs")
+def get_test_runs():
+    with get_connection() as conn:
+        rows = conn.execute("""

@@ -39,7 +39,6 @@ function extractSourceLocation(
   stackTrace: string | null,
   test: TestCase
 ): SourceLocation {
-  // Prefer the actual error location from the stack trace.
   if (stackTrace) {
     const locationRegex =
       /(?:\(|\s)((?:[A-Za-z]:\\|\/).*?\.(?:spec|test)\.[cm]?[jt]sx?):(\d+):(\d+)\)?/i;
@@ -55,7 +54,6 @@ function extractSourceLocation(
     }
   }
 
-  // Fallback: use the Playwright test declaration location.
   return {
     source_file: test.location?.file ?? null,
     line_number: test.location?.line ?? null,
@@ -160,8 +158,14 @@ export default class ApiReporter implements Reporter {
       });
     }
 
+    // Project name can now be configured externally.
+    // Existing project name remains the default.
+    const projectName =
+      process.env.QA_PROJECT_NAME?.trim() ||
+      "Unified QA Platform";
+
     const payload = {
-      project: "Unified QA Platform",
+      project: projectName,
       run_id: `PW-${Date.now()}`,
       framework: "playwright" as const,
       environment: process.env.TEST_ENV || "local",
@@ -171,6 +175,15 @@ export default class ApiReporter implements Reporter {
     const apiUrl =
       process.env.QA_API_URL ||
       "http://127.0.0.1:8000/api/test-runs";
+
+    console.log("--------------------------------");
+    console.log("QA PLATFORM REPORT SUBMISSION");
+    console.log("--------------------------------");
+    console.log("Project:", projectName);
+    console.log("Framework: Playwright");
+    console.log("Environment:", payload.environment);
+    console.log("Total tests:", tests.length);
+    console.log("API URL:", apiUrl);
 
     try {
       const response = await fetch(apiUrl, {
@@ -192,6 +205,7 @@ export default class ApiReporter implements Reporter {
       const data = await response.json();
 
       console.log("QA Platform response:", data);
+      console.log("Report submitted successfully.");
     } catch (error) {
       console.error(
         "Could not send results to the QA Platform:",

@@ -479,11 +479,25 @@ const [activeMenu, setActiveMenu] = useState("dashboard");
 const [activeSubMenu, setActiveSubMenu] = useState("overview");
 const [expandedMenu, setExpandedMenu] = useState("dashboard");
 const handleMenuClick = (menu) => {
+  const isExpanded = expandedMenu === menu.id;
+
+  if (isExpanded) {
+    setExpandedMenu(null);
+    return;
+  }
+
+  setExpandedMenu(menu.id);
   setActiveMenu(menu.id);
 
-  setExpandedMenu((current) =>
-    current === menu.id ? null : menu.id
+  // Select first submenu if current selection
+  // does not belong to this parent menu.
+  const submenuExists = menu.items.some(
+    (item) => item.id === activeSubMenu
   );
+
+  if (!submenuExists && menu.items.length > 0) {
+    setActiveSubMenu(menu.items[0].id);
+  }
 };
 
 const handleSubMenuClick = (menuId, itemId) => {
@@ -492,6 +506,14 @@ const handleSubMenuClick = (menuId, itemId) => {
   setExpandedMenu(menuId);
 };
 
+
+// Persist flaky filters
+useEffect(() => {
+  localStorage.setItem(
+    "qa_flaky_project_filter",
+    flakyProjectFilter
+  );
+}, [flakyProjectFilter]);
 
 // Persist flaky filters
 useEffect(() => {
@@ -1223,6 +1245,230 @@ const resetRunFilters = () => {
     };
   }, [runs, summary]);
 
+    // Dashboard: Execution Health Intelligence
+  const dashboardHealth = useMemo(() => {
+    if (totals.totalTests === 0) {
+      return {
+        status: "No Data",
+        message: "No test execution data available.",
+        className: "no-data"
+      };
+    }
+
+    if (totals.passRate >= 90) {
+      return {
+        status: "Healthy",
+        message: "Test execution is performing well.",
+        className: "healthy"
+      };
+    }
+
+    if (totals.passRate >= 70) {
+      return {
+        status: "Warning",
+        message: "Some test failures need investigation.",
+        className: "warning"
+      };
+    }
+
+    return {
+      status: "Critical",
+      message: "High failure rate detected. Immediate investigation required.",
+      className: "critical"
+    };
+  }, [totals.totalTests, totals.passRate]);
+    // Dashboard: Failure Rate Intelligence
+  const dashboardFailureMetrics = useMemo(() => {
+    const total = totals.totalTests;
+
+    return {
+      failureRate:
+        total > 0 ? (totals.failed / total) * 100 : 0,
+
+      skippedRate:
+        total > 0 ? (totals.skipped / total) * 100 : 0,
+
+      passedRate:
+        total > 0 ? (totals.passed / total) * 100 : 0,
+
+      hasData: total > 0
+    };
+  }, [totals]);
+    // Dashboard: Failure Trend Analysis
+  const dashboardFailureTrend = useMemo(() => {
+    const completedRuns = runs
+      .map((run) => {
+        const timestamp = Date.parse(run.created_at ?? "");
+        const totalTests = getNumber(run.total_tests, run.total);
+        const failedTests = getNumber(run.failed, run.failed_tests);
+
+        return {
+          timestamp,
+          totalTests,
+          failedTests
+        };
+      })
+      .filter(
+        (run) =>
+          Number.isFinite(run.timestamp) &&
+          run.totalTests > 0
+      )
+      .sort((a, b) => a.timestamp - b.timestamp);
+
+    const latestRuns = completedRuns.slice(-5);
+    const previousRuns = completedRuns.slice(-10, -5);
+
+    const calculateFailureRate = (periodRuns) => {
+      const totalTests = periodRuns.reduce(
+        (sum, run) => sum + run.totalTests,
+        0
+      );
+
+      const failedTests = periodRuns.reduce(
+        (sum, run) => sum + run.failedTests,
+        0
+      );
+
+      return totalTests > 0
+        ? (failedTests / totalTests) * 100
+        : 0;
+    };
+
+    if (latestRuns.length < 5 || previousRuns.length < 5) {
+      return {
+        status: "Insufficient Data",
+        message: "At least 10 completed runs are required to compare two periods.",
+        latestRate: calculateFailureRate(latestRuns),
+        previousRate: null,
+        difference: null,
+        latestRunCount: latestRuns.length,
+        previousRunCount: previousRuns.length
+      };
+    }
+
+    const latestRate = calculateFailureRate(latestRuns);
+    const previousRate = calculateFailureRate(previousRuns);
+    const difference = latestRate - previousRate;
+
+    let status = "Stable";
+    let message = "Failure rate is relatively stable.";
+
+    if (difference < -1) {
+      status = "Improving";
+      message = "Failure rate has decreased compared with the previous period.";
+    } else if (difference > 1) {
+      status = "Worsening";
+      message = "Failure rate has increased compared with the previous period.";
+    }
+
+    return {
+      status,
+      message,
+      latestRate,
+      previousRate,
+      difference,
+      latestRunCount: latestRuns.length,
+      previousRunCount: previousRuns.length
+    };
+  }, [runs]);
+    // Dashboard: Failure Trend Drill-down Data
+  const dashboardFailureTrendRuns = useMemo(() => {
+    const completedRuns = runs
+      .filter((run) => {
+        const timestamp = Date.parse(run.created_at ?? "");
+        const totalTests = getNumber(run.total_tests, run.total);
+
+        return (
+          Number.isFinite(timestamp) &&
+          totalTests > 0
+        );
+      })
+      .sort(
+        (a, b) =>
+          Date.parse(a.created_at) - Date.parse(b.created_at)
+      );
+
+    return {
+      previousRuns: completedRuns.slice(-10, -5),
+      latestRuns: completedRuns.slice(-5)
+    };
+  }, [runs]);
+  // Dashboard: Latest 5 Test Runs
+    const dashboardRecentRuns = useMemo(() => {
+          return [...runs]
+        .sort((a, b) => {
+        const timeA = Date.parse(a.created_at ?? "");
+        const timeB = Date.parse(b.created_at ?? "");
+
+        return (
+          (Number.isFinite(timeB) ? timeB : 0) -
+          (Number.isFinite(timeA) ? timeA : 0)
+        );
+      })
+      .slice(0, 5);
+  }, [runs]);
+
+  // Dashboard: Framework-wise execution statistics
+  const dashboardFrameworkStats = useMemo(() => {
+    const stats = {};
+
+    runs.forEach((run) => {
+      const framework = getFramework(run);
+
+      if (!stats[framework]) {
+        stats[framework] = {
+          framework,
+          totalRuns: 0,
+          totalTests: 0,
+          passed: 0,
+          failed: 0,
+          skipped: 0
+        };
+      }
+
+      stats[framework].totalRuns += 1;
+
+      stats[framework].totalTests += getNumber(
+        run.total_tests,
+        run.total
+      );
+
+      stats[framework].passed += getNumber(
+        run.passed,
+        run.passed_tests
+      );
+
+      stats[framework].failed += getNumber(
+        run.failed,
+        run.failed_tests
+      );
+
+      stats[framework].skipped += getNumber(
+        run.skipped,
+        run.skipped_tests
+      );
+    });
+
+    return Object.values(stats);
+  }, [runs]);
+
+  // Dashboard: Recent failed runs
+  const dashboardFailedRuns = useMemo(() => {
+    return [...runs]
+      .filter((run) =>
+        getNumber(run.failed, run.failed_tests) > 0
+      )
+      .sort((a, b) => {
+        const timeA = Date.parse(a.created_at ?? "");
+        const timeB = Date.parse(b.created_at ?? "");
+
+        return (
+          (Number.isFinite(timeB) ? timeB : 0) -
+          (Number.isFinite(timeA) ? timeA : 0)
+        );
+      })
+      .slice(0, 5);
+  }, [runs]);
   // Count failures in selected run
   const failureCount = testDetails.filter((test) =>
     isFailureStatus(test.status)
@@ -1350,8 +1596,8 @@ const resetRunFilters = () => {
           >
             <span>{menu.title}</span>
 
-            <span>
-              {expandedMenu === menu.id ? "âˆ’" : "+"}
+            <span className="sidebar-toggle-icon">
+              {expandedMenu === menu.id ? "-" : "+"}
             </span>
           </button>
 
@@ -1440,6 +1686,571 @@ const resetRunFilters = () => {
             </div>
           </section>
 
+                    {/* Dashboard Execution Health */}
+          <section
+            className="dashboard-health-section"
+            hidden={activeSubMenu !== "overview"}
+          >
+            <h2>Execution Health</h2>
+
+            <div className="summary-grid">
+              <div className="summary-card">
+                <h3>Passed Tests</h3>
+                <h2>{totals.passed}</h2>
+              </div>
+
+              <div className="summary-card">
+                <h3>Failed Tests</h3>
+                <h2>{totals.failed}</h2>
+              </div>
+
+              <div className="summary-card">
+                <h3>Skipped Tests</h3>
+                <h2>{totals.skipped}</h2>
+              </div>
+            </div>
+
+            <p>
+              Overall Pass Rate:{" "}
+              <strong>{totals.passRate.toFixed(1)}%</strong>
+            </p>
+
+            <div className={`dashboard-health-status ${dashboardHealth.className}`}>
+              <span className="health-status-label">
+                Execution Status
+              </span>
+
+              <strong>{dashboardHealth.status}</strong>
+
+              <p>{dashboardHealth.message}</p>
+            </div>
+          </section>
+          {/* Dashboard: Failure Rate Intelligence */}
+          <section
+            className="dashboard-failure-intelligence"
+            hidden={activeSubMenu !== "overview"}
+          >
+            <h2>Failure Rate Intelligence</h2>
+
+            {!dashboardFailureMetrics.hasData ? (
+              <p>No failure metrics available.</p>
+            ) : (
+              <div className="failure-intelligence-grid">
+
+                <div className="failure-intelligence-card">
+                  <span>Failure Rate</span>
+                  <strong className="failure-rate-value">
+                    {dashboardFailureMetrics.failureRate.toFixed(1)}%
+                  </strong>
+                  <small>{totals.failed} failed out of {totals.totalTests} tests</small>
+                </div>
+
+                <div className="failure-intelligence-card">
+                  <span>Skipped Rate</span>
+                  <strong className="skipped-rate-value">
+                    {dashboardFailureMetrics.skippedRate.toFixed(1)}%
+                  </strong>
+                  <small>{totals.skipped} skipped tests</small>
+                </div>
+
+                <div className="failure-intelligence-card">
+                  <span>Passed Rate</span>
+                  <strong className="passed-rate-value">
+                    {dashboardFailureMetrics.passedRate.toFixed(1)}%
+                  </strong>
+                  <small>{totals.passed} passed tests</small>
+                </div>
+
+              </div>
+            )}
+          </section>
+          {/* Dashboard: Failure Trend Analysis */}
+          <section
+            className="dashboard-trend-section"
+            hidden={activeSubMenu !== "overview"}
+          >
+            <h2>Failure Trend Analysis</h2>
+
+            <p className="dashboard-trend-description">
+              Comparison of the latest 5 completed runs with the previous 5 completed runs.
+            </p>
+
+            <div className="dashboard-trend-grid">
+              <div className="dashboard-trend-card">
+                <span>Previous 5 Runs Failure Rate</span>
+                <strong>
+                  {dashboardFailureTrend.previousRate === null
+                    ? "N/A"
+                    : `${dashboardFailureTrend.previousRate.toFixed(1)}%`}
+                </strong>
+                <small>
+                  {dashboardFailureTrend.previousRunCount} completed runs
+                </small>
+              </div>
+
+              <div className="dashboard-trend-card">
+                <span>Latest 5 Runs Failure Rate</span>
+                <strong>
+                  {dashboardFailureTrend.latestRate.toFixed(1)}%
+                </strong>
+                <small>
+                  {dashboardFailureTrend.latestRunCount} completed runs
+                </small>
+              </div>
+
+              <div className="dashboard-trend-card">
+                <span>Failure Rate Change</span>
+                <strong>
+                  {dashboardFailureTrend.difference === null
+                    ? "N/A"
+                    : `${dashboardFailureTrend.difference > 0 ? "+" : ""}${dashboardFailureTrend.difference.toFixed(1)} pp`}
+                </strong>
+                <small>Compared with previous period</small>
+              </div>
+            </div>
+
+            <div className={`dashboard-trend-status ${dashboardFailureTrend.status.toLowerCase().replaceAll(" ", "-")}`}>
+              <span>Trend Status</span>
+              <strong>{dashboardFailureTrend.status}</strong>
+              <p>{dashboardFailureTrend.message}</p>
+            </div>
+                        {/* Dashboard: Failure Trend Drill-down */}
+            <div className="dashboard-trend-drilldown">
+
+              {/* Previous 5 Runs */}
+              <div className="dashboard-trend-run-list">
+                <h3>Previous 5 Completed Runs</h3>
+
+                {dashboardFailureTrendRuns.previousRuns.length === 0 ? (
+                  <p>No previous completed runs available.</p>
+                ) : (
+                  <div className="table-container">
+                    <table className="runs-table">
+                      <thead>
+                        <tr>
+                          <th>Project</th>
+                          <th>Run ID</th>
+                          <th>Framework</th>
+                          <th>Timestamp</th>
+                          <th>Failed Tests</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+
+                      <tbody>
+                        {dashboardFailureTrendRuns.previousRuns.map((run, index) => (
+                          <tr key={`${getProject(run)}-${getRunId(run)}-previous-${index}`}>
+                            <td>{getProject(run)}</td>
+                            <td>{getRunId(run)}</td>
+                            <td>{run.framework ?? "N/A"}</td>
+                            <td>
+                              {run.created_at
+                                ? new Date(run.created_at).toLocaleString()
+                                : "Not available"}
+                            </td>
+                            <td>{getNumber(run.failed, run.failed_tests)}</td>
+                            <td>
+                              <button
+                                className="view-button"
+                                onClick={() => viewTestDetails(run)}
+                              >
+                                View Details
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Latest 5 Runs */}
+              <div className="dashboard-trend-run-list">
+                <h3>Latest 5 Completed Runs</h3>
+
+                {dashboardFailureTrendRuns.latestRuns.length === 0 ? (
+                  <p>No latest completed runs available.</p>
+                ) : (
+                  <div className="table-container">
+                    <table className="runs-table">
+                      <thead>
+                        <tr>
+                          <th>Project</th>
+                          <th>Run ID</th>
+                          <th>Framework</th>
+                          <th>Timestamp</th>
+                          <th>Failed Tests</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+
+                      <tbody>
+                        {dashboardFailureTrendRuns.latestRuns.map((run, index) => (
+                          <tr key={`${getProject(run)}-${getRunId(run)}-latest-${index}`}>
+                            <td>{getProject(run)}</td>
+                            <td>{getRunId(run)}</td>
+                            <td>{run.framework ?? "N/A"}</td>
+                            <td>
+                              {run.created_at
+                                ? new Date(run.created_at).toLocaleString()
+                                : "Not available"}
+                            </td>
+                            <td>{getNumber(run.failed, run.failed_tests)}</td>
+                            <td>
+                              <button
+                                className="view-button"
+                                onClick={() => viewTestDetails(run)}
+                              >
+                                View Details
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          </section>
+
+
+          {/* Dashboard: Pass / Fail Distribution */}
+            <div
+              className="dashboard-distribution-section"
+              hidden={activeSubMenu !== "overview"}
+            >
+              <h2>Test Result Distribution</h2>
+
+              <div className="distribution-summary">
+                <span>
+                  Total Tests: <strong>{totals.totalTests}</strong>
+                </span>
+                <span>
+                  Pass Rate: <strong>{totals.passRate.toFixed(1)}%</strong>
+                </span>
+              </div>
+
+              <div
+                className="distribution-track"
+                role="img"
+                aria-label={`Passed ${totals.passed}, Failed ${totals.failed}, Skipped ${totals.skipped}`}
+              >
+                <div
+                  className="distribution-segment passed"
+                  style={{
+                    width: `${
+                      totals.totalTests > 0
+                        ? (totals.passed / totals.totalTests) * 100
+                        : 0
+                    }%`
+                  }}
+                />
+
+                <div
+                  className="distribution-segment failed"
+                  style={{
+                    width: `${
+                      totals.totalTests > 0
+                        ? (totals.failed / totals.totalTests) * 100
+                        : 0
+                    }%`
+                  }}
+                />
+
+                <div
+                  className="distribution-segment skipped"
+                  style={{
+                    width: `${
+                      totals.totalTests > 0
+                        ? (totals.skipped / totals.totalTests) * 100
+                        : 0
+                    }%`
+                  }}
+                />
+              </div>
+
+              <div className="distribution-legend">
+                <span>
+                  <i className="legend-dot passed-dot" />
+                  Passed: {totals.passed}
+                </span>
+
+                <span>
+                  <i className="legend-dot failed-dot" />
+                  Failed: {totals.failed}
+                </span>
+
+                <span>
+                  <i className="legend-dot skipped-dot" />
+                  Skipped: {totals.skipped}
+                </span>
+              </div>
+            </div>
+          {/* Dashboard Framework Summary */}
+          <section
+            className="dashboard-framework-section"
+            hidden={activeSubMenu !== "overview"}
+            >
+            <h2>Framework Execution Summary</h2>
+
+            {dashboardFrameworkStats.length === 0 ? (
+              <p>No framework execution data available.</p>
+            ) : (
+              <div className="table-container">
+                <table className="runs-table">
+                  <thead>
+                    <tr>
+                      <th>Framework</th>
+                      <th>Total Runs</th>
+                      <th>Total Tests</th>
+                      <th>Passed</th>
+                      <th>Failed</th>
+                      <th>Skipped</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {dashboardFrameworkStats.map((item) => (
+                      <tr key={item.framework}>
+                        <td>{item.framework.toUpperCase()}</td>
+                        <td>{item.totalRuns}</td>
+                        <td>{item.totalTests}</td>
+                        <td>{item.passed}</td>
+                        <td>{item.failed}</td>
+                        <td>{item.skipped}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          {/* Dashboard: Framework Comparison */}
+          <section
+            className="dashboard-comparison-section"
+            hidden={activeSubMenu !== "overview"}
+          >
+            <h2>Framework Performance Comparison</h2>
+
+            {dashboardFrameworkStats.length === 0 ? (
+              <p>No framework comparison data available.</p>
+            ) : (
+              <div className="framework-comparison-grid">
+                {dashboardFrameworkStats.map((item) => {
+                  const passRate =
+                    item.totalTests > 0
+                      ? (item.passed / item.totalTests) * 100
+                      : 0;
+
+                  const failedRate =
+                    item.totalTests > 0
+                      ? (item.failed / item.totalTests) * 100
+                      : 0;
+
+                  const skippedRate =
+                    item.totalTests > 0
+                      ? (item.skipped / item.totalTests) * 100
+                      : 0;
+
+                  return (
+                    <div
+                      className="framework-comparison-card"
+                      key={item.framework}
+                    >
+                      <h3>{item.framework.toUpperCase()}</h3>
+
+                      <div className="framework-pass-rate">
+                        {passRate.toFixed(1)}%
+                        <span> Pass Rate</span>
+                      </div>
+
+                      <div className="framework-progress-track">
+                        <div
+                          className="framework-progress-passed"
+                          style={{ width: `${passRate}%` }}
+                        />
+
+                        <div
+                          className="framework-progress-failed"
+                          style={{ width: `${failedRate}%` }}
+                        />
+
+                        <div
+                          className="framework-progress-skipped"
+                          style={{ width: `${skippedRate}%` }}
+                        />
+                      </div>
+
+                      <div className="framework-comparison-metrics">
+                        <div>
+                          <span>Total Runs</span>
+                          <strong>{item.totalRuns}</strong>
+                        </div>
+
+                        <div>
+                          <span>Total Tests</span>
+                          <strong>{item.totalTests}</strong>
+                        </div>
+
+                        <div>
+                          <span>Passed</span>
+                          <strong className="framework-passed-text">
+                            {item.passed}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span>Failed</span>
+                          <strong className="framework-failed-text">
+                            {item.failed}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span>Skipped</span>
+                          <strong className="framework-skipped-text">
+                            {item.skipped}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+           {/* Dashboard: Latest 5 Test Runs */}
+          <section
+            className="dashboard-recent-runs-section"
+            hidden={activeSubMenu !== "overview"}
+            >
+            <h2>Latest 5 Test Runs</h2>
+
+            {dashboardRecentRuns.length === 0 ? (
+              <p>No test runs available yet.</p>
+            ) : (
+              <div className="table-container">
+                <table className="runs-table">
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th>Run ID</th>
+                      <th>Framework</th>
+                      <th>Total Tests</th>
+                      <th>Passed</th>
+                      <th>Failed</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {dashboardRecentRuns.map((run, index) => {
+                      const totalTests = getNumber(
+                        run.total_tests,
+                        run.total
+                      );
+
+                      const passed = getNumber(
+                        run.passed,
+                        run.passed_tests
+                      );
+
+                      const failed = getNumber(
+                        run.failed,
+                        run.failed_tests
+                      );
+
+                      const skipped = getNumber(
+                        run.skipped,
+                        run.skipped_tests
+                      );
+
+                      const runStatus =
+                        failed > 0
+                          ? "Failed"
+                          : totalTests > 0 && passed + skipped >= totalTests
+                            ? "Passed"
+                            : "In Progress / Unknown";
+
+                      return (
+                        <tr
+                          key={`${getProject(run)}-${getRunId(run)}-${index}`}
+                        >
+                          <td>{getProject(run)}</td>
+                          <td>{getRunId(run)}</td>
+                          <td>{run.framework ?? "N/A"}</td>
+                          <td>{totalTests}</td>
+                          <td>{passed}</td>
+                          <td>{failed}</td>
+                          <td>{runStatus}</td>
+                          <td>
+                            <button
+                              className="view-button"
+                              onClick={() => viewTestDetails(run)}
+                            >
+                              View Tests
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+           {/* Dashboard: Recent Failures */}
+          <section
+            className="dashboard-recent-failures-section"
+            hidden={activeSubMenu !== "overview"}
+            >
+            <h2>Recent Failure Highlights</h2>
+
+            {dashboardFailedRuns.length === 0 ? (
+              <p>No failed runs found. Great work!</p>
+            ) : (
+              <div className="table-container">
+                <table className="runs-table">
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th>Run ID</th>
+                      <th>Framework</th>
+                      <th>Failed Tests</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {dashboardFailedRuns.map((run, index) => (
+                      <tr
+                        key={`${getProject(run)}-${getRunId(run)}-${index}`}
+                      >
+                        <td>{getProject(run)}</td>
+                        <td>{getRunId(run)}</td>
+                        <td>{run.framework ?? "N/A"}</td>
+                        <td>
+                          {getNumber(run.failed, run.failed_tests)}
+                        </td>
+                        <td>
+                          <button
+                            className="view-button"
+                            onClick={() => viewTestDetails(run)}
+                          >
+                            Investigate
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
           {/* Failure Detection */}
           <section
               className="failure-detection-section"
