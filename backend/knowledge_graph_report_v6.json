@@ -1,0 +1,1964 @@
+{
+  "project": "unified-qa-platform",
+  "analysis_mode": "read_only",
+  "scanned_file_count": 46,
+  "node_count": 103,
+  "edge_count": 109,
+  "nodes": [
+    {
+      "id": "layer:frontend",
+      "type": "architecture_layer",
+      "name": "frontend",
+      "path": "frontend"
+    },
+    {
+      "id": "layer:backend",
+      "type": "architecture_layer",
+      "name": "backend",
+      "path": "backend"
+    },
+    {
+      "id": "layer:test_adapter",
+      "type": "architecture_layer",
+      "name": "test_adapter",
+      "path": "adapters"
+    },
+    {
+      "id": "database:qa_platform.db",
+      "type": "database",
+      "name": "qa_platform.db",
+      "path": "backend/qa_platform.db",
+      "engine": "sqlite"
+    },
+    {
+      "id": "python:backend.adapters.base_adapter",
+      "type": "python_module",
+      "name": "backend.adapters.base_adapter",
+      "path": "backend/adapters/base_adapter.py"
+    },
+    {
+      "id": "python:backend.adapters.playwright_adapter",
+      "type": "python_module",
+      "name": "backend.adapters.playwright_adapter",
+      "path": "backend/adapters/playwright_adapter.py"
+    },
+    {
+      "id": "python:backend.api_automation_engine",
+      "type": "python_module",
+      "name": "backend.api_automation_engine",
+      "path": "backend/api_automation_engine.py"
+    },
+    {
+      "id": "python:backend.architecture_analyzer",
+      "type": "python_module",
+      "name": "backend.architecture_analyzer",
+      "path": "backend/architecture_analyzer.py"
+    },
+    {
+      "id": "python:backend.common_report_schema",
+      "type": "python_module",
+      "name": "backend.common_report_schema",
+      "path": "backend/common_report_schema.py"
+    },
+    {
+      "id": "python:backend.dependency_intelligence",
+      "type": "python_module",
+      "name": "backend.dependency_intelligence",
+      "path": "backend/dependency_intelligence.py"
+    },
+    {
+      "id": "python:backend.failure_analyzer",
+      "type": "python_module",
+      "name": "backend.failure_analyzer",
+      "path": "backend/failure_analyzer.py"
+    },
+    {
+      "id": "python:backend.failure_fingerprint",
+      "type": "python_module",
+      "name": "backend.failure_fingerprint",
+      "path": "backend/failure_fingerprint.py"
+    },
+    {
+      "id": "python:backend.hybrid_test_case_generator",
+      "type": "python_module",
+      "name": "backend.hybrid_test_case_generator",
+      "path": "backend/hybrid_test_case_generator.py"
+    },
+    {
+      "id": "python:backend.llm_provider",
+      "type": "python_module",
+      "name": "backend.llm_provider",
+      "path": "backend/llm_provider.py"
+    },
+    {
+      "id": "python:backend.main",
+      "type": "python_module",
+      "name": "backend.main",
+      "path": "backend/main.py"
+    },
+    {
+      "id": "python:backend.main_before_test_case_generator",
+      "type": "python_module",
+      "name": "backend.main_before_test_case_generator",
+      "path": "backend/main_before_test_case_generator.py"
+    },
+    {
+      "id": "python:backend.ollama_low_memory",
+      "type": "python_module",
+      "name": "backend.ollama_low_memory",
+      "path": "backend/ollama_low_memory.py"
+    },
+    {
+      "id": "python:backend.project_knowledge_graph",
+      "type": "python_module",
+      "name": "backend.project_knowledge_graph",
+      "path": "backend/project_knowledge_graph.py"
+    },
+    {
+      "id": "python:backend.project_knowledge_graph_before_method_fix",
+      "type": "python_module",
+      "name": "backend.project_knowledge_graph_before_method_fix",
+      "path": "backend/project_knowledge_graph_before_method_fix.py"
+    },
+    {
+      "id": "python:backend.project_registry",
+      "type": "python_module",
+      "name": "backend.project_registry",
+      "path": "backend/project_registry.py"
+    },
+    {
+      "id": "python:backend.project_registry_api",
+      "type": "python_module",
+      "name": "backend.project_registry_api",
+      "path": "backend/project_registry_api.py"
+    },
+    {
+      "id": "python:backend.project_scanner",
+      "type": "python_module",
+      "name": "backend.project_scanner",
+      "path": "backend/project_scanner.py"
+    },
+    {
+      "id": "python:backend.project_understanding",
+      "type": "python_module",
+      "name": "backend.project_understanding",
+      "path": "backend/project_understanding.py"
+    },
+    {
+      "id": "python:backend.requirement_evidence_validator",
+      "type": "python_module",
+      "name": "backend.requirement_evidence_validator",
+      "path": "backend/requirement_evidence_validator.py"
+    },
+    {
+      "id": "python:backend.requirement_intelligence",
+      "type": "python_module",
+      "name": "backend.requirement_intelligence",
+      "path": "backend/requirement_intelligence.py"
+    },
+    {
+      "id": "python:backend.requirement_rule_engine",
+      "type": "python_module",
+      "name": "backend.requirement_rule_engine",
+      "path": "backend/requirement_rule_engine.py"
+    },
+    {
+      "id": "python:backend.rtm_gap_analyzer",
+      "type": "python_module",
+      "name": "backend.rtm_gap_analyzer",
+      "path": "backend/rtm_gap_analyzer.py"
+    },
+    {
+      "id": "python:backend.send_playwright_report",
+      "type": "python_module",
+      "name": "backend.send_playwright_report",
+      "path": "backend/send_playwright_report.py"
+    },
+    {
+      "id": "python:backend.service_discovery",
+      "type": "python_module",
+      "name": "backend.service_discovery",
+      "path": "backend/service_discovery.py"
+    },
+    {
+      "id": "python:backend.test_api_automation_engine",
+      "type": "python_module",
+      "name": "backend.test_api_automation_engine",
+      "path": "backend/test_api_automation_engine.py"
+    },
+    {
+      "id": "python:backend.test_case_generator",
+      "type": "python_module",
+      "name": "backend.test_case_generator",
+      "path": "backend/test_case_generator.py"
+    },
+    {
+      "id": "python:backend.test_data_generator",
+      "type": "python_module",
+      "name": "backend.test_data_generator",
+      "path": "backend/test_data_generator.py"
+    },
+    {
+      "id": "python:backend.test_data_intelligence",
+      "type": "python_module",
+      "name": "backend.test_data_intelligence",
+      "path": "backend/test_data_intelligence.py"
+    },
+    {
+      "id": "python:backend.test_failure_analyzer",
+      "type": "python_module",
+      "name": "backend.test_failure_analyzer",
+      "path": "backend/test_failure_analyzer.py"
+    },
+    {
+      "id": "python:backend.test_hybrid_test_case_generator",
+      "type": "python_module",
+      "name": "backend.test_hybrid_test_case_generator",
+      "path": "backend/test_hybrid_test_case_generator.py"
+    },
+    {
+      "id": "python:backend.test_playwright_adapter",
+      "type": "python_module",
+      "name": "backend.test_playwright_adapter",
+      "path": "backend/test_playwright_adapter.py"
+    },
+    {
+      "id": "python:backend.test_requirement_evidence_validator",
+      "type": "python_module",
+      "name": "backend.test_requirement_evidence_validator",
+      "path": "backend/test_requirement_evidence_validator.py"
+    },
+    {
+      "id": "python:backend.test_rtm_gap_analyzer",
+      "type": "python_module",
+      "name": "backend.test_rtm_gap_analyzer",
+      "path": "backend/test_rtm_gap_analyzer.py"
+    },
+    {
+      "id": "python:backend.test_rule_based_case_generator",
+      "type": "python_module",
+      "name": "backend.test_rule_based_case_generator",
+      "path": "backend/test_rule_based_case_generator.py"
+    },
+    {
+      "id": "api:GET:/health",
+      "type": "api_endpoint",
+      "name": "GET /health",
+      "method": "GET",
+      "path": "/health"
+    },
+    {
+      "id": "api:POST:/api/api-automation/execute",
+      "type": "api_endpoint",
+      "name": "POST /api/api-automation/execute",
+      "method": "POST",
+      "path": "/api/api-automation/execute"
+    },
+    {
+      "id": "api:POST:/api/test-runs",
+      "type": "api_endpoint",
+      "name": "POST /api/test-runs",
+      "method": "POST",
+      "path": "/api/test-runs"
+    },
+    {
+      "id": "api:GET:/api/test-runs",
+      "type": "api_endpoint",
+      "name": "GET /api/test-runs",
+      "method": "GET",
+      "path": "/api/test-runs"
+    },
+    {
+      "id": "api:GET:/api/test-runs/{project}/{run_id}/tests",
+      "type": "api_endpoint",
+      "name": "GET /api/test-runs/{project}/{run_id}/tests",
+      "method": "GET",
+      "path": "/api/test-runs/{project}/{run_id}/tests"
+    },
+    {
+      "id": "api:GET:/api/summary",
+      "type": "api_endpoint",
+      "name": "GET /api/summary",
+      "method": "GET",
+      "path": "/api/summary"
+    },
+    {
+      "id": "api:POST:/api/analyze-failure",
+      "type": "api_endpoint",
+      "name": "POST /api/analyze-failure",
+      "method": "POST",
+      "path": "/api/analyze-failure"
+    },
+    {
+      "id": "api:GET:/api/test-runs/{project}/{run_id}/analysis",
+      "type": "api_endpoint",
+      "name": "GET /api/test-runs/{project}/{run_id}/analysis",
+      "method": "GET",
+      "path": "/api/test-runs/{project}/{run_id}/analysis"
+    },
+    {
+      "id": "api:GET:/api/failure-groups",
+      "type": "api_endpoint",
+      "name": "GET /api/failure-groups",
+      "method": "GET",
+      "path": "/api/failure-groups"
+    },
+    {
+      "id": "api:GET:/api/failure-analytics",
+      "type": "api_endpoint",
+      "name": "GET /api/failure-analytics",
+      "method": "GET",
+      "path": "/api/failure-analytics"
+    },
+    {
+      "id": "api:GET:/api/root-cause-intelligence",
+      "type": "api_endpoint",
+      "name": "GET /api/root-cause-intelligence",
+      "method": "GET",
+      "path": "/api/root-cause-intelligence"
+    },
+    {
+      "id": "api:GET:/api/flaky-tests",
+      "type": "api_endpoint",
+      "name": "GET /api/flaky-tests",
+      "method": "GET",
+      "path": "/api/flaky-tests"
+    },
+    {
+      "id": "api:GET:/api/flaky-root-cause-correlation",
+      "type": "api_endpoint",
+      "name": "GET /api/flaky-root-cause-correlation",
+      "method": "GET",
+      "path": "/api/flaky-root-cause-correlation"
+    },
+    {
+      "id": "api:GET:/api/flaky-test-trends",
+      "type": "api_endpoint",
+      "name": "GET /api/flaky-test-trends",
+      "method": "GET",
+      "path": "/api/flaky-test-trends"
+    },
+    {
+      "id": "api:POST:/api/test-data/analyze",
+      "type": "api_endpoint",
+      "name": "POST /api/test-data/analyze",
+      "method": "POST",
+      "path": "/api/test-data/analyze"
+    },
+    {
+      "id": "api:POST:/api/test-data/generate",
+      "type": "api_endpoint",
+      "name": "POST /api/test-data/generate",
+      "method": "POST",
+      "path": "/api/test-data/generate"
+    },
+    {
+      "id": "api:POST:/api/test-data/validate",
+      "type": "api_endpoint",
+      "name": "POST /api/test-data/validate",
+      "method": "POST",
+      "path": "/api/test-data/validate"
+    },
+    {
+      "id": "api:POST:/api/requirements/analyze",
+      "type": "api_endpoint",
+      "name": "POST /api/requirements/analyze",
+      "method": "POST",
+      "path": "/api/requirements/analyze"
+    },
+    {
+      "id": "api:POST:/api/rtm/requirements",
+      "type": "api_endpoint",
+      "name": "POST /api/rtm/requirements",
+      "method": "POST",
+      "path": "/api/rtm/requirements"
+    },
+    {
+      "id": "api:GET:/api/rtm/requirements",
+      "type": "api_endpoint",
+      "name": "GET /api/rtm/requirements",
+      "method": "GET",
+      "path": "/api/rtm/requirements"
+    },
+    {
+      "id": "api:POST:/api/rtm/acceptance-criteria",
+      "type": "api_endpoint",
+      "name": "POST /api/rtm/acceptance-criteria",
+      "method": "POST",
+      "path": "/api/rtm/acceptance-criteria"
+    },
+    {
+      "id": "api:GET:/api/rtm/acceptance-criteria/{requirement_id}",
+      "type": "api_endpoint",
+      "name": "GET /api/rtm/acceptance-criteria/{requirement_id}",
+      "method": "GET",
+      "path": "/api/rtm/acceptance-criteria/{requirement_id}"
+    },
+    {
+      "id": "api:POST:/api/rtm/test-cases",
+      "type": "api_endpoint",
+      "name": "POST /api/rtm/test-cases",
+      "method": "POST",
+      "path": "/api/rtm/test-cases"
+    },
+    {
+      "id": "api:GET:/api/rtm/test-cases",
+      "type": "api_endpoint",
+      "name": "GET /api/rtm/test-cases",
+      "method": "GET",
+      "path": "/api/rtm/test-cases"
+    },
+    {
+      "id": "api:POST:/api/rtm/mappings",
+      "type": "api_endpoint",
+      "name": "POST /api/rtm/mappings",
+      "method": "POST",
+      "path": "/api/rtm/mappings"
+    },
+    {
+      "id": "api:GET:/api/rtm/mappings",
+      "type": "api_endpoint",
+      "name": "GET /api/rtm/mappings",
+      "method": "GET",
+      "path": "/api/rtm/mappings"
+    },
+    {
+      "id": "api:GET:/api/rtm/coverage",
+      "type": "api_endpoint",
+      "name": "GET /api/rtm/coverage",
+      "method": "GET",
+      "path": "/api/rtm/coverage"
+    },
+    {
+      "id": "api:GET:/api/rtm/gap-analysis",
+      "type": "api_endpoint",
+      "name": "GET /api/rtm/gap-analysis",
+      "method": "GET",
+      "path": "/api/rtm/gap-analysis"
+    },
+    {
+      "id": "api:POST:/api/test-cases/generate",
+      "type": "api_endpoint",
+      "name": "POST /api/test-cases/generate",
+      "method": "POST",
+      "path": "/api/test-cases/generate"
+    },
+    {
+      "id": "api:POST:",
+      "type": "api_endpoint",
+      "name": "POST ",
+      "method": "POST",
+      "path": ""
+    },
+    {
+      "id": "api:GET:",
+      "type": "api_endpoint",
+      "name": "GET ",
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "id": "api:POST:/{project_id}/scan",
+      "type": "api_endpoint",
+      "name": "POST /{project_id}/scan",
+      "method": "POST",
+      "path": "/{project_id}/scan"
+    },
+    {
+      "id": "api:GET:/{project_id}/scans",
+      "type": "api_endpoint",
+      "name": "GET /{project_id}/scans",
+      "method": "GET",
+      "path": "/{project_id}/scans"
+    },
+    {
+      "id": "api:GET:/scans/{scan_id}",
+      "type": "api_endpoint",
+      "name": "GET /scans/{scan_id}",
+      "method": "GET",
+      "path": "/scans/{scan_id}"
+    },
+    {
+      "id": "frontend:adapters/playwright-ts/playwright.config.ts",
+      "type": "frontend_component",
+      "name": "playwright.config.ts",
+      "path": "adapters/playwright-ts/playwright.config.ts"
+    },
+    {
+      "id": "frontend:adapters/playwright-ts/reporters/api-reporter.ts",
+      "type": "frontend_component",
+      "name": "api-reporter.ts",
+      "path": "adapters/playwright-ts/reporters/api-reporter.ts"
+    },
+    {
+      "id": "frontend_api:/api/test-runs",
+      "type": "frontend_api_reference",
+      "name": "/api/test-runs",
+      "path": "adapters/playwright-ts/reporters/api-reporter.ts"
+    },
+    {
+      "id": "frontend:adapters/playwright-ts/tests/failure-demo.spec.ts",
+      "type": "frontend_component",
+      "name": "failure-demo.spec.ts",
+      "path": "adapters/playwright-ts/tests/failure-demo.spec.ts"
+    },
+    {
+      "id": "frontend:adapters/playwright-ts/tests/login.spec.ts",
+      "type": "frontend_component",
+      "name": "login.spec.ts",
+      "path": "adapters/playwright-ts/tests/login.spec.ts"
+    },
+    {
+      "id": "frontend:frontend/eslint.config.js",
+      "type": "frontend_component",
+      "name": "eslint.config.js",
+      "path": "frontend/eslint.config.js"
+    },
+    {
+      "id": "frontend:frontend/src/App.jsx",
+      "type": "frontend_component",
+      "name": "App.jsx",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/summary",
+      "type": "frontend_api_reference",
+      "name": "/api/summary",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/failure-groups",
+      "type": "frontend_api_reference",
+      "name": "/api/failure-groups",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/failure-analytics",
+      "type": "frontend_api_reference",
+      "name": "/api/failure-analytics",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/flaky-tests",
+      "type": "frontend_api_reference",
+      "name": "/api/flaky-tests",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/flaky-test-trends",
+      "type": "frontend_api_reference",
+      "name": "/api/flaky-test-trends",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/root-cause-intelligence",
+      "type": "frontend_api_reference",
+      "name": "/api/root-cause-intelligence",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/flaky-root-cause-correlation",
+      "type": "frontend_api_reference",
+      "name": "/api/flaky-root-cause-correlation",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/test-runs/{parameter}/{parameter}/tests",
+      "type": "frontend_api_reference",
+      "name": "/api/test-runs/{parameter}/{parameter}/tests",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend_api:/api/test-runs/{parameter}/{parameter}/analysis",
+      "type": "frontend_api_reference",
+      "name": "/api/test-runs/{parameter}/{parameter}/analysis",
+      "path": "frontend/src/App.jsx"
+    },
+    {
+      "id": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "type": "frontend_component",
+      "name": "RequirementTraceability.jsx",
+      "path": "frontend/src/components/RequirementTraceability.jsx"
+    },
+    {
+      "id": "frontend_api:/api/rtm/coverage",
+      "type": "frontend_api_reference",
+      "name": "/api/rtm/coverage",
+      "path": "frontend/src/components/RequirementTraceability.jsx"
+    },
+    {
+      "id": "frontend_api:/api/rtm/requirements",
+      "type": "frontend_api_reference",
+      "name": "/api/rtm/requirements",
+      "path": "frontend/src/components/RequirementTraceability.jsx"
+    },
+    {
+      "id": "frontend_api:/api/rtm/test-cases",
+      "type": "frontend_api_reference",
+      "name": "/api/rtm/test-cases",
+      "path": "frontend/src/components/RequirementTraceability.jsx"
+    },
+    {
+      "id": "frontend_api:/api/rtm/acceptance-criteria/{parameter}",
+      "type": "frontend_api_reference",
+      "name": "/api/rtm/acceptance-criteria/{parameter}",
+      "path": "frontend/src/components/RequirementTraceability.jsx"
+    },
+    {
+      "id": "frontend_api:/api/rtm/mappings",
+      "type": "frontend_api_reference",
+      "name": "/api/rtm/mappings",
+      "path": "frontend/src/components/RequirementTraceability.jsx"
+    },
+    {
+      "id": "frontend_api:/api/rtm/acceptance-criteria",
+      "type": "frontend_api_reference",
+      "name": "/api/rtm/acceptance-criteria",
+      "path": "frontend/src/components/RequirementTraceability.jsx"
+    },
+    {
+      "id": "frontend:frontend/src/components/TestDataGenerator.jsx",
+      "type": "frontend_component",
+      "name": "TestDataGenerator.jsx",
+      "path": "frontend/src/components/TestDataGenerator.jsx"
+    },
+    {
+      "id": "frontend_api:/api/test-data/generate",
+      "type": "frontend_api_reference",
+      "name": "/api/test-data/generate",
+      "path": "frontend/src/components/TestDataGenerator.jsx"
+    },
+    {
+      "id": "frontend_api:/api/test-data/validate",
+      "type": "frontend_api_reference",
+      "name": "/api/test-data/validate",
+      "path": "frontend/src/components/TestDataGenerator.jsx"
+    },
+    {
+      "id": "frontend:frontend/src/components/TestDataIntelligence.jsx",
+      "type": "frontend_component",
+      "name": "TestDataIntelligence.jsx",
+      "path": "frontend/src/components/TestDataIntelligence.jsx"
+    },
+    {
+      "id": "frontend_api:/api/test-data/analyze",
+      "type": "frontend_api_reference",
+      "name": "/api/test-data/analyze",
+      "path": "frontend/src/components/TestDataIntelligence.jsx"
+    },
+    {
+      "id": "frontend:frontend/src/main.jsx",
+      "type": "frontend_component",
+      "name": "main.jsx",
+      "path": "frontend/src/main.jsx"
+    },
+    {
+      "id": "frontend:frontend/vite.config.js",
+      "type": "frontend_component",
+      "name": "vite.config.js",
+      "path": "frontend/vite.config.js"
+    }
+  ],
+  "edges": [
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/health",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 346,
+        "handler": "health"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/api-automation/execute",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 350,
+        "handler": "execute_api_automation"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/test-runs",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 415,
+        "handler": "ingest_test_run"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/test-runs",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 521,
+        "handler": "get_test_runs"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/test-runs/{project}/{run_id}/tests",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 567,
+        "handler": "get_run_tests"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/summary",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 608,
+        "handler": "get_test_summary"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/analyze-failure",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 657,
+        "handler": "analyze_test_failure"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/test-runs/{project}/{run_id}/analysis",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 668,
+        "handler": "analyze_test_run"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/failure-groups",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 719,
+        "handler": "get_failure_groups"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/failure-analytics",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 801,
+        "handler": "get_failure_analytics"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/root-cause-intelligence",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1033,
+        "handler": "get_root_cause_intelligence"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/flaky-tests",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1282,
+        "handler": "get_flaky_tests"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/flaky-root-cause-correlation",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1448,
+        "handler": "get_flaky_root_cause_correlation"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/flaky-test-trends",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1572,
+        "handler": "get_flaky_test_trends"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/test-data/analyze",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1739,
+        "handler": "analyze_test_data_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/test-data/generate",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1757,
+        "handler": "generate_test_data_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/test-data/validate",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1775,
+        "handler": "validate_test_data_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/requirements/analyze",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1793,
+        "handler": "analyze_requirements_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/rtm/requirements",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1812,
+        "handler": "create_requirement"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/rtm/requirements",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1856,
+        "handler": "get_requirements"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/rtm/acceptance-criteria",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1885,
+        "handler": "create_acceptance_criteria"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/rtm/acceptance-criteria/{requirement_id}",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1936,
+        "handler": "get_acceptance_criteria"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/rtm/test-cases",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 1970,
+        "handler": "create_rtm_test_case"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/rtm/test-cases",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 2015,
+        "handler": "get_rtm_test_cases"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/rtm/mappings",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 2044,
+        "handler": "create_requirement_test_case_mapping"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/rtm/mappings",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 2182,
+        "handler": "get_requirement_test_case_mappings"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/rtm/coverage",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 2230,
+        "handler": "get_rtm_coverage"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:GET:/api/rtm/gap-analysis",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 2578,
+        "handler": "get_rtm_gap_analysis"
+      }
+    },
+    {
+      "source": "python:backend.main",
+      "target": "api:POST:/api/test-cases/generate",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main.py",
+        "line": 2710,
+        "handler": "generate_test_cases_api"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/health",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 279,
+        "handler": "health"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/test-runs",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 284,
+        "handler": "ingest_test_run"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/test-runs",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 386,
+        "handler": "get_test_runs"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/test-runs/{project}/{run_id}/tests",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 432,
+        "handler": "get_run_tests"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/summary",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 470,
+        "handler": "get_test_summary"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/analyze-failure",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 519,
+        "handler": "analyze_test_failure"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/test-runs/{project}/{run_id}/analysis",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 530,
+        "handler": "analyze_test_run"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/failure-groups",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 581,
+        "handler": "get_failure_groups"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/failure-analytics",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 663,
+        "handler": "get_failure_analytics"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/root-cause-intelligence",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 849,
+        "handler": "get_root_cause_intelligence"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/flaky-tests",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 987,
+        "handler": "get_flaky_tests"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/flaky-root-cause-correlation",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1110,
+        "handler": "get_flaky_root_cause_correlation"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/flaky-test-trends",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1234,
+        "handler": "get_flaky_test_trends"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/test-data/analyze",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1401,
+        "handler": "analyze_test_data_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/test-data/generate",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1419,
+        "handler": "generate_test_data_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/test-data/validate",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1437,
+        "handler": "validate_test_data_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/requirements/analyze",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1455,
+        "handler": "analyze_requirements_endpoint"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/rtm/requirements",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1474,
+        "handler": "create_requirement"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/rtm/requirements",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1518,
+        "handler": "get_requirements"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/rtm/acceptance-criteria",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1547,
+        "handler": "create_acceptance_criteria"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/rtm/acceptance-criteria/{requirement_id}",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1598,
+        "handler": "get_acceptance_criteria"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/rtm/test-cases",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1632,
+        "handler": "create_rtm_test_case"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/rtm/test-cases",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1677,
+        "handler": "get_rtm_test_cases"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:POST:/api/rtm/mappings",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1706,
+        "handler": "create_requirement_test_case_mapping"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/rtm/mappings",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1844,
+        "handler": "get_requirement_test_case_mappings"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/rtm/coverage",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 1892,
+        "handler": "get_rtm_coverage"
+      }
+    },
+    {
+      "source": "python:backend.main_before_test_case_generator",
+      "target": "api:GET:/api/rtm/gap-analysis",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/main_before_test_case_generator.py",
+        "line": 2208,
+        "handler": "get_rtm_gap_analysis"
+      }
+    },
+    {
+      "source": "python:backend.project_registry_api",
+      "target": "api:POST:",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/project_registry_api.py",
+        "line": 24,
+        "handler": "register_new_project"
+      }
+    },
+    {
+      "source": "python:backend.project_registry_api",
+      "target": "api:GET:",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/project_registry_api.py",
+        "line": 51,
+        "handler": "get_registered_projects"
+      }
+    },
+    {
+      "source": "python:backend.project_registry_api",
+      "target": "api:POST:/{project_id}/scan",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/project_registry_api.py",
+        "line": 59,
+        "handler": "run_project_scan"
+      }
+    },
+    {
+      "source": "python:backend.project_registry_api",
+      "target": "api:GET:/{project_id}/scans",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/project_registry_api.py",
+        "line": 100,
+        "handler": "get_project_scan_history"
+      }
+    },
+    {
+      "source": "python:backend.project_registry_api",
+      "target": "api:GET:/scans/{scan_id}",
+      "relationship": "defines_route",
+      "evidence": {
+        "file": "backend/project_registry_api.py",
+        "line": 119,
+        "handler": "get_complete_scan_report"
+      }
+    },
+    {
+      "source": "frontend:adapters/playwright-ts/reporters/api-reporter.ts",
+      "target": "frontend_api:/api/test-runs",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "adapters/playwright-ts/reporters/api-reporter.ts",
+        "line": 177,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/test-runs",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 546,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/summary",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 547,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/failure-groups",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 587,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/failure-analytics",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 623,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/flaky-tests",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 662,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/flaky-test-trends",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 709,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/root-cause-intelligence",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 750,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/flaky-root-cause-correlation",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 787,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/test-runs/{parameter}/{parameter}/tests",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 864,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/App.jsx",
+      "target": "frontend_api:/api/test-runs/{parameter}/{parameter}/analysis",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/App.jsx",
+        "line": 887,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/coverage",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 110,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/requirements",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 113,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/test-cases",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 116,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/acceptance-criteria/{parameter}",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 198,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/mappings",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 222,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/acceptance-criteria/{parameter}",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 248,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/requirements",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 315,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/acceptance-criteria",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 368,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/test-cases",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 430,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/RequirementTraceability.jsx",
+      "target": "frontend_api:/api/rtm/mappings",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/RequirementTraceability.jsx",
+        "line": 481,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/TestDataGenerator.jsx",
+      "target": "frontend_api:/api/test-data/generate",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/TestDataGenerator.jsx",
+        "line": 261,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/TestDataGenerator.jsx",
+      "target": "frontend_api:/api/test-data/validate",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/TestDataGenerator.jsx",
+        "line": 322,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend:frontend/src/components/TestDataIntelligence.jsx",
+      "target": "frontend_api:/api/test-data/analyze",
+      "relationship": "calls_api",
+      "evidence": {
+        "file": "frontend/src/components/TestDataIntelligence.jsx",
+        "line": 66,
+        "confidence": "observed_string"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-runs",
+      "target": "api:POST:/api/test-runs",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "adapters/playwright-ts/reporters/api-reporter.ts"
+        ],
+        "frontend_lines": [
+          177
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": null,
+        "backend_method": "POST",
+        "method_status": "unknown",
+        "confidence": "ambiguous_path_only"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-runs",
+      "target": "api:GET:/api/test-runs",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "adapters/playwright-ts/reporters/api-reporter.ts"
+        ],
+        "frontend_lines": [
+          177
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": null,
+        "backend_method": "GET",
+        "method_status": "unknown",
+        "confidence": "ambiguous_path_only"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-runs",
+      "target": "api:GET:/api/test-runs",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          546
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/summary",
+      "target": "api:GET:/api/summary",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          547
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/failure-groups",
+      "target": "api:GET:/api/failure-groups",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          587
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/failure-analytics",
+      "target": "api:GET:/api/failure-analytics",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          623
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/flaky-tests",
+      "target": "api:GET:/api/flaky-tests",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          662
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/flaky-test-trends",
+      "target": "api:GET:/api/flaky-test-trends",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          709
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/root-cause-intelligence",
+      "target": "api:GET:/api/root-cause-intelligence",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          750
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/flaky-root-cause-correlation",
+      "target": "api:GET:/api/flaky-root-cause-correlation",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          787
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-runs/{parameter}/{parameter}/tests",
+      "target": "api:GET:/api/test-runs/{project}/{run_id}/tests",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          864
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-runs/{parameter}/{parameter}/analysis",
+      "target": "api:GET:/api/test-runs/{project}/{run_id}/analysis",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/App.jsx"
+        ],
+        "frontend_lines": [
+          887
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/coverage",
+      "target": "api:GET:/api/rtm/coverage",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          110
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/requirements",
+      "target": "api:GET:/api/rtm/requirements",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          113
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/test-cases",
+      "target": "api:GET:/api/rtm/test-cases",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          116
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/acceptance-criteria/{parameter}",
+      "target": "api:GET:/api/rtm/acceptance-criteria/{requirement_id}",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          198,
+          248
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/mappings",
+      "target": "api:GET:/api/rtm/mappings",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          222
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "GET",
+        "backend_method": "GET",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/requirements",
+      "target": "api:POST:/api/rtm/requirements",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          315
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "POST",
+        "backend_method": "POST",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/acceptance-criteria",
+      "target": "api:POST:/api/rtm/acceptance-criteria",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          368
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "POST",
+        "backend_method": "POST",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/test-cases",
+      "target": "api:POST:/api/rtm/test-cases",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          430
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "POST",
+        "backend_method": "POST",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/rtm/mappings",
+      "target": "api:POST:/api/rtm/mappings",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/RequirementTraceability.jsx"
+        ],
+        "frontend_lines": [
+          481
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "POST",
+        "backend_method": "POST",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-data/generate",
+      "target": "api:POST:/api/test-data/generate",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/TestDataGenerator.jsx"
+        ],
+        "frontend_lines": [
+          261
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "POST",
+        "backend_method": "POST",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-data/validate",
+      "target": "api:POST:/api/test-data/validate",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/TestDataGenerator.jsx"
+        ],
+        "frontend_lines": [
+          322
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "POST",
+        "backend_method": "POST",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    },
+    {
+      "source": "frontend_api:/api/test-data/analyze",
+      "target": "api:POST:/api/test-data/analyze",
+      "relationship": "matches_backend_route",
+      "evidence": {
+        "frontend_files": [
+          "frontend/src/components/TestDataIntelligence.jsx"
+        ],
+        "frontend_lines": [
+          66
+        ],
+        "backend_module": "backend.main",
+        "frontend_method": "POST",
+        "backend_method": "POST",
+        "method_status": "matched",
+        "confidence": "path_and_method_match"
+      }
+    }
+  ],
+  "warnings": [
+    "Could not parse backend/api_automation_engine.py: SyntaxError",
+    "Could not parse backend/dependency_intelligence.py: SyntaxError",
+    "Could not parse backend/failure_analyzer.py: SyntaxError",
+    "Could not parse backend/failure_fingerprint.py: SyntaxError",
+    "Could not parse backend/project_scanner.py: SyntaxError",
+    "Could not parse backend/service_discovery.py: SyntaxError",
+    "Could not parse backend/test_api_automation_engine.py: SyntaxError",
+    "Could not parse backend/test_case_generator.py: SyntaxError"
+  ],
+  "limitations": [
+    "Python relationships are inferred from static imports.",
+    "Frontend API references are detected from source strings.",
+    "Matching frontend and backend routes does not prove runtime connectivity.",
+    "Dynamic imports and dynamically constructed URLs may be missed.",
+    "Database relationships are not yet inferred from SQL queries."
+  ]
+}

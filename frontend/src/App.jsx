@@ -9,6 +9,8 @@ import "./App.css";
 import TestDataIntelligence from "./components/TestDataIntelligence";
 import TestDataGenerator from "./components/TestDataGenerator";
 import RequirementTraceability from "./components/RequirementTraceability";
+import ProjectRegistry from "./components/ProjectRegistry";
+import ProjectUnderstanding from "./components/ProjectUnderstanding";
 
 const API_URL = "http://127.0.0.1:8000";
 
@@ -19,6 +21,14 @@ const NAVIGATION = [
     items: [
       { id: "overview", title: "Overview" }
     ]
+  },
+  {
+  id: "project-management",
+  title: "Project Management",
+  items: [
+    { id: "project-registry", title: "Project Registry" },
+    { id: "project-understanding", title: "Project Understanding" }
+  ]
   },
   {
     id: "test-management",
@@ -1651,10 +1661,13 @@ const resetRunFilters = () => {
             <TestDataGenerator />
           </div>
 
-          <div hidden={activeSubMenu !== "requirement-traceability"}>
-            <RequirementTraceability />
+          <div hidden={activeSubMenu !== "project-registry"}>
+            <ProjectRegistry />
           </div>
 
+          <div hidden={activeSubMenu !== "project-understanding"}>
+            <ProjectUnderstanding />
+          </div>
           {/* Summary Cards */}
           <section
               className="summary-grid"

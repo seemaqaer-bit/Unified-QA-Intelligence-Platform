@@ -1,3 +1,5 @@
+from project_registry_api import router as project_registry_router
+from project_understanding_api import router as project_understanding_router
 from typing import Literal, Any
 from pathlib import Path
 import sqlite3
@@ -23,12 +25,16 @@ from requirement_evidence_validator import validate_generated_scenarios
 
 
 app = FastAPI(title="Unified QA Intelligence Platform")
+app.include_router(project_understanding_router)
+app.include_router(project_registry_router)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
     ],
     allow_credentials=True,
     allow_methods=["*"],

@@ -1,0 +1,125 @@
+{
+  "report_name": "API Integration Analysis",
+  "generated_at": "2026-11-05T12:25:48.204516+00:00",
+  "source": "Knowledge Graph report",
+  "summary": {
+    "frontend_api_references": 19,
+    "backend_api_routes": 34,
+    "matched_frontend_references": 19,
+    "matched_backend_routes": 23,
+    "frontend_references_without_match": 0,
+    "backend_routes_without_frontend_mapping": 11,
+    "total_findings": 11,
+    "finding_counts": {
+      "no_frontend_reference": 11
+    }
+  },
+  "findings": [
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:GET:/health",
+      "method": "GET",
+      "path": "/health",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:POST:/api/api-automation/execute",
+      "method": "POST",
+      "path": "/api/api-automation/execute",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:POST:/api/analyze-failure",
+      "method": "POST",
+      "path": "/api/analyze-failure",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:POST:/api/requirements/analyze",
+      "method": "POST",
+      "path": "/api/requirements/analyze",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:GET:/api/rtm/gap-analysis",
+      "method": "GET",
+      "path": "/api/rtm/gap-analysis",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:POST:/api/test-cases/generate",
+      "method": "POST",
+      "path": "/api/test-cases/generate",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:POST:/api/projects",
+      "method": "POST",
+      "path": "/api/projects",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:GET:/api/projects",
+      "method": "GET",
+      "path": "/api/projects",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:POST:/api/projects/{project_id}/scan",
+      "method": "POST",
+      "path": "/api/projects/{project_id}/scan",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:GET:/api/projects/{project_id}/scans",
+      "method": "GET",
+      "path": "/api/projects/{project_id}/scans",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    },
+    {
+      "type": "no_frontend_reference",
+      "severity": "info",
+      "status": "unmapped",
+      "backend_route": "api:GET:/api/projects/scans/{scan_id}",
+      "method": "GET",
+      "path": "/api/projects/scans/{scan_id}",
+      "note": "No frontend mapping was found. This does not prove that the backend route is unused; external clients or other services may consume it."
+    }
+  ],
+  "limitations": [
+    "Static analysis does not prove runtime API connectivity.",
+    "calls_api evidence currently does not store frontend HTTP methods.",
+    "Dynamic API URLs may not be detected.",
+    "Backend routes without frontend references may be used by external clients.",
+    "A missing mapping does not automatically indicate a defect."
+  ]
+}
