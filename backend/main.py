@@ -18,7 +18,10 @@ from rtm_gap_analyzer import analyze_rtm_gaps
 from api_automation_engine import execute_api_test, redact_secrets
 from failure_analyzer import analyze_failure
 from test_data_intelligence import analyze_test_data
-from failure_fingerprint import generate_failure_fingerprint
+from failure_fingerprint import (
+    generate_failure_fingerprint,
+    generate_cross_framework_fingerprint
+)
 from test_data_generator import (
     generate_test_data,
     validate_test_data
@@ -579,6 +582,7 @@ def analyze_test_run(project: str, run_id: str):
         "analyses": analyses
     }
 
+
 @app.get("/api/failure-groups")
 def get_failure_groups():
 
@@ -607,51 +611,122 @@ def get_failure_groups():
 
     for row in rows:
 
-        fingerprint_result = generate_failure_fingerprint(
-            framework=row["framework"],
-            failure_category=row["failure_category"],
-            error_message=row["error_message"],
-            stack_trace=row["stack_trace"]
+        # 1. Generate framework-independent fingerprint
+        cross_framework_result = (
+            generate_cross_framework_fingerprint(
+                failure_category=row["failure_category"],
+                error_message=row["error_message"],
+                stack_trace=row["stack_trace"]
+            )
         )
 
-        if fingerprint_result is None:
+        if cross_framework_result is None:
             incomplete_failures.append({
                 "project": row["project"],
                 "run_id": row["run_id"],
                 "test_id": row["test_id"],
                 "test_name": row["name"],
                 "status": row["status"],
+                "framework": row["framework"],
                 "reason": "Error details are missing"
             })
             continue
 
-        fingerprint = fingerprint_result["fingerprint"]
+        # 2. Preserve original framework-specific fingerprint
+        framework_result = generate_failure_fingerprint(
+            framework=row["framework"],
+            failure_category=row["failure_category"],
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"]
+        )
 
-        if fingerprint not in groups:
-            groups[fingerprint] = {
-                "fingerprint": fingerprint,
-                "framework": row["framework"],
-                "failure_category": row["failure_category"],
-                "normalized_error": fingerprint_result["normalized_error"],
+        cross_fingerprint = (
+            cross_framework_result["fingerprint"]
+        )
+
+        framework_fingerprint = (
+            framework_result["fingerprint"]
+            if framework_result else None
+        )
+
+        framework_raw = (row["framework"] or "unknown").strip()
+        framework_key = framework_raw.lower()
+
+        # Standard display names for supported frameworks.
+        framework_name = {
+            "api": "API",
+            "playwright": "Playwright",
+            "selenium": "Selenium"
+        }.get(framework_key, framework_raw)
+
+        framework_key = framework_name.lower()
+
+        # 3. Create unified failure group
+        if cross_fingerprint not in groups:
+
+            groups[cross_fingerprint] = {
+                "fingerprint": cross_fingerprint,
+
+                # Backward-compatible field
+                "framework": framework_name,
+
+                # New cross-framework intelligence fields
+                "frameworks": [],
+                "framework_fingerprints": {},
+
+                "failure_category": (
+                    row["failure_category"] or "unknown"
+                ),
+
+                "normalized_error": (
+                    cross_framework_result["normalized_error"]
+                ),
+
                 "occurrence_count": 0,
                 "runs": []
             }
 
-        groups[fingerprint]["occurrence_count"] += 1
+        group = groups[cross_fingerprint]
 
-        groups[fingerprint]["runs"].append({
+        # 4. Track unique frameworks
+        if framework_name not in group["frameworks"]:
+            group["frameworks"].append(framework_name)
+
+        # 5. Track framework-specific fingerprints
+        if framework_key not in group["framework_fingerprints"]:
+            group["framework_fingerprints"][framework_key] = []
+
+        if (
+            framework_fingerprint
+            and framework_fingerprint not in
+            group["framework_fingerprints"][framework_key]
+        ):
+            group["framework_fingerprints"][
+                framework_key
+            ].append(framework_fingerprint)
+
+        # 6. Count occurrences
+        group["occurrence_count"] += 1
+
+        # 7. Preserve original execution details
+        group["runs"].append({
             "project": row["project"],
             "run_id": row["run_id"],
             "test_id": row["test_id"],
             "test_name": row["name"],
-            "status": row["status"]
+            "status": row["status"],
+            "framework": framework_name,
+            "framework_fingerprint": framework_fingerprint
         })
 
+    # 8. Identify duplicate cross-framework groups
     duplicate_groups = [
-        group for group in groups.values()
+        group
+        for group in groups.values()
         if group["occurrence_count"] > 1
     ]
 
+    # 9. Return unified intelligence response
     return {
         "total_failure_records": len(rows),
         "unique_failure_groups": len(groups),
@@ -661,18 +736,60 @@ def get_failure_groups():
         "incomplete_failures": incomplete_failures
     }
 
+
 @app.get("/api/failure-analytics")
-def get_failure_analytics():
+def get_failure_analytics(
+    project: str | None = None,
+    framework: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None
+):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(
+            status_code=400,
+            detail="Start date cannot be later than end date."
+        )
+
+    filter_conditions = []
+    filter_params = []
+
+    if project:
+        filter_conditions.append(
+            "LOWER(TRIM(tr.project)) = LOWER(TRIM(?))"
+        )
+        filter_params.append(project)
+
+    if framework:
+        filter_conditions.append(
+            "LOWER(TRIM(COALESCE(tr.framework, 'unknown'))) = LOWER(TRIM(?))"
+        )
+        filter_params.append(framework)
+
+    if start_date:
+        filter_conditions.append("DATE(tr.created_at) >= ?")
+        filter_params.append(start_date.isoformat())
+
+    if end_date:
+        filter_conditions.append("DATE(tr.created_at) <= ?")
+        filter_params.append(end_date.isoformat())
+
+    run_filter_sql = "".join(
+        f" AND {condition}" for condition in filter_conditions
+    )
 
     with get_connection() as conn:
-
         # 1. Overall test status distribution
-        status_rows = conn.execute("""
-            SELECT LOWER(TRIM(status)) AS status,
-                   COUNT(*) AS total
-            FROM test_results
-            GROUP BY LOWER(TRIM(status))
-        """).fetchall()
+        status_rows = conn.execute(f"""
+            SELECT
+                LOWER(TRIM(res.status)) AS status,
+                COUNT(*) AS total
+            FROM test_results res
+            JOIN test_runs tr
+                ON tr.id = res.run_db_id
+            WHERE 1=1
+            {run_filter_sql}
+            GROUP BY LOWER(TRIM(res.status))
+        """, filter_params).fetchall()
 
         status_distribution = {
             row["status"]: row["total"]
@@ -680,17 +797,20 @@ def get_failure_analytics():
         }
 
         # 2. Failure category distribution
-        category_rows = conn.execute("""
+        category_rows = conn.execute(f"""
             SELECT
-                COALESCE(NULLIF(TRIM(failure_category), ''), 'unknown')
+                COALESCE(NULLIF(TRIM(res.failure_category), ''), 'unknown')
                     AS category,
                 COUNT(*) AS total
-            FROM test_results
-            WHERE LOWER(TRIM(status))
+            FROM test_results res
+            JOIN test_runs tr
+                ON tr.id = res.run_db_id
+            WHERE LOWER(TRIM(res.status))
                 IN ('failed', 'error', 'timed_out', 'flaky')
+            {run_filter_sql}
             GROUP BY category
             ORDER BY total DESC
-        """).fetchall()
+        """, filter_params).fetchall()
 
         category_distribution = [
             {
@@ -701,7 +821,7 @@ def get_failure_analytics():
         ]
 
         # 3. Framework-wise failure distribution
-        framework_rows = conn.execute("""
+        framework_rows = conn.execute(f"""
             SELECT
                 LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
                     AS framework,
@@ -711,9 +831,10 @@ def get_failure_analytics():
                 ON tr.id = res.run_db_id
             WHERE LOWER(TRIM(res.status))
                 IN ('failed', 'error', 'timed_out', 'flaky')
+            {run_filter_sql}
             GROUP BY LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
             ORDER BY total DESC
-        """).fetchall()
+        """, filter_params).fetchall()
 
         framework_distribution = [
             {
@@ -724,7 +845,7 @@ def get_failure_analytics():
         ]
 
         # 4. Daily failure trends
-        trend_rows = conn.execute("""
+        trend_rows = conn.execute(f"""
             SELECT
                 DATE(tr.created_at) AS run_date,
                 COUNT(*) AS total_failures
@@ -733,9 +854,10 @@ def get_failure_analytics():
                 ON tr.id = res.run_db_id
             WHERE LOWER(TRIM(res.status))
                 IN ('failed', 'error', 'timed_out', 'flaky')
+            {run_filter_sql}
             GROUP BY DATE(tr.created_at)
             ORDER BY run_date ASC
-        """).fetchall()
+        """, filter_params).fetchall()
 
         failure_trends = [
             {
@@ -745,68 +867,74 @@ def get_failure_analytics():
             for row in trend_rows
         ]
 
-
-              # 5. Retry candidates - grouped by unique test
-        retry_rows = conn.execute("""
-                WITH retry_test_keys AS (
-                    SELECT
-                        tr.project,
-                        LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
-                            AS framework_key,
-                        COALESCE(
-                            NULLIF(TRIM(res.test_id), ''),
-                            TRIM(res.name)
-                        ) AS test_key
-                    FROM test_runs tr
-                    JOIN test_results res
-                        ON tr.id = res.run_db_id
-                    GROUP BY
-                        tr.project,
-                        LOWER(TRIM(COALESCE(tr.framework, 'unknown'))),
-                        COALESCE(
-                            NULLIF(TRIM(res.test_id), ''),
-                            TRIM(res.name)
-                        )
-                    HAVING SUM(COALESCE(res.retry_count, 0)) > 0
-                )
+        # 5. Retry candidates - grouped by unique test
+        retry_rows = conn.execute(f"""
+            WITH retry_test_keys AS (
                 SELECT
                     tr.project,
-                    tr.run_id,
-                    tr.framework,
-                    tr.created_at,
-                    res.id AS result_id,
-                    res.test_id,
-                    res.name,
-                    res.status,
-                    res.duration_ms,
-                    res.retry_count,
-                    res.failure_category,
-                    res.rtm_test_case_key
+                    LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
+                        AS framework_key,
+                    COALESCE(
+                        NULLIF(TRIM(res.test_id), ''),
+                        TRIM(res.name)
+                    ) AS test_key
                 FROM test_runs tr
                 JOIN test_results res
                     ON tr.id = res.run_db_id
-                JOIN retry_test_keys eligible
-                    ON eligible.project = tr.project
-                    AND eligible.framework_key =
-                        LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
-                    AND eligible.test_key = COALESCE(
+                WHERE 1=1
+                {run_filter_sql}
+                GROUP BY
+                    tr.project,
+                    LOWER(TRIM(COALESCE(tr.framework, 'unknown'))),
+                    COALESCE(
                         NULLIF(TRIM(res.test_id), ''),
                         TRIM(res.name)
                     )
-                ORDER BY
-                    tr.created_at DESC,
-                    tr.id DESC,
-                    res.id DESC
-            """).fetchall()
+                HAVING SUM(COALESCE(res.retry_count, 0)) > 0
+            )
+            SELECT
+                tr.project,
+                tr.run_id,
+                tr.framework,
+                tr.created_at,
+                res.id AS result_id,
+                res.test_id,
+                res.name,
+                res.status,
+                res.duration_ms,
+                res.retry_count,
+                res.failure_category,
+                res.rtm_test_case_key
+            FROM test_runs tr
+            JOIN test_results res
+                ON tr.id = res.run_db_id
+            JOIN retry_test_keys eligible
+                ON eligible.project = tr.project
+                AND eligible.framework_key =
+                    LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
+                AND eligible.test_key = COALESCE(
+                    NULLIF(TRIM(res.test_id), ''),
+                    TRIM(res.name)
+                )
+            WHERE 1=1
+            {run_filter_sql}
+            ORDER BY
+                tr.created_at DESC,
+                tr.id DESC,
+                res.id DESC
+                """, filter_params + filter_params).fetchall()
 
         retry_groups = {}
 
         for row in retry_rows:
+            framework_key = (
+                row["framework"] or "unknown"
+            ).strip().lower()
 
             test_key = (
                 row["project"],
-                (row["framework"] or "unknown").strip().lower(),
-                (row["test_id"] or row["name"] or "").strip()
+                framework_key,
+                row["test_id"] or row["name"]
             )
 
             if test_key not in retry_groups:
@@ -815,8 +943,6 @@ def get_failure_analytics():
                     "framework": row["framework"],
                     "test_id": row["test_id"],
                     "test_name": row["name"],
-
-                    # Latest execution details
                     "run_id": row["run_id"],
                     "status": row["status"],
                     "duration_ms": row["duration_ms"],
@@ -824,20 +950,16 @@ def get_failure_analytics():
                     "failure_category": row["failure_category"],
                     "rtm_test_case_key": row["rtm_test_case_key"],
                     "created_at": row["created_at"],
-
-                    # Aggregated execution details
                     "execution_count": 0,
                     "total_retry_count": 0,
                     "execution_history": []
                 }
 
             candidate = retry_groups[test_key]
-
             candidate["execution_count"] += 1
             candidate["total_retry_count"] += (
                 row["retry_count"] or 0
             )
-
             candidate["execution_history"].append({
                 "run_id": row["run_id"],
                 "status": row["status"],
@@ -846,12 +968,10 @@ def get_failure_analytics():
                 "created_at": row["created_at"]
             })
 
-        # Loop completed - convert dictionary into list
         retry_candidates = list(retry_groups.values())
 
-
         # 6. Frequent failures using existing fingerprint engine
-        failure_rows = conn.execute("""
+        failure_rows = conn.execute(f"""
             SELECT
                 tr.project,
                 tr.run_id,
@@ -867,59 +987,70 @@ def get_failure_analytics():
                 ON tr.id = res.run_db_id
             WHERE LOWER(TRIM(res.status))
                 IN ('failed', 'error', 'timed_out', 'flaky')
+            {run_filter_sql}
             ORDER BY tr.id DESC
-        """).fetchall()
+        """, filter_params).fetchall()
 
-    failure_groups = {}
+        failure_groups = {}
 
-    for row in failure_rows:
+        for row in failure_rows:
+            framework_raw = (
+                row["framework"] or "unknown"
+            ).strip()
 
-        result = generate_failure_fingerprint(
-            framework=row["framework"],
-            failure_category=row["failure_category"],
-            error_message=row["error_message"],
-            stack_trace=row["stack_trace"]
+            framework_key = framework_raw.lower()
+
+            framework_name = {
+                "api": "API",
+                "playwright": "Playwright",
+                "selenium": "Selenium"
+            }.get(framework_key, framework_raw)
+
+            result = generate_failure_fingerprint(
+                framework=row["framework"],
+                failure_category=row["failure_category"],
+                error_message=row["error_message"],
+                stack_trace=row["stack_trace"]
+            )
+
+            if result is None:
+                continue
+
+            fingerprint = result["fingerprint"]
+
+            if fingerprint not in failure_groups:
+                failure_groups[fingerprint] = {
+                    "fingerprint": fingerprint,
+                    "framework": framework_name,
+                    "category": row["failure_category"] or "unknown",
+                    "error": result["normalized_error"],
+                    "occurrence_count": 0,
+                    "tests": []
+                }
+
+            failure_groups[fingerprint]["occurrence_count"] += 1
+            failure_groups[fingerprint]["tests"].append({
+                "project": row["project"],
+                "run_id": row["run_id"],
+                "test_id": row["test_id"],
+                "test_name": row["name"]
+            })
+
+        frequent_failures = sorted(
+            failure_groups.values(),
+            key=lambda item: item["occurrence_count"],
+            reverse=True
         )
 
-        if result is None:
-            continue
-
-        fingerprint = result["fingerprint"]
-
-        if fingerprint not in failure_groups:
-            failure_groups[fingerprint] = {
-                "fingerprint": fingerprint,
-                "framework": row["framework"],
-                "category": row["failure_category"] or "unknown",
-                "error": result["normalized_error"],
-                "occurrence_count": 0,
-                "tests": []
-            }
-
-        failure_groups[fingerprint]["occurrence_count"] += 1
-
-        failure_groups[fingerprint]["tests"].append({
-            "project": row["project"],
-            "run_id": row["run_id"],
-            "test_id": row["test_id"],
-            "test_name": row["name"]
-        })
-
-    frequent_failures = sorted(
-        failure_groups.values(),
-        key=lambda item: item["occurrence_count"],
-        reverse=True
-    )
-
-    return {
-        "status_distribution": status_distribution,
-        "category_distribution": category_distribution,
-        "framework_distribution": framework_distribution,
-        "failure_trends": failure_trends,
-        "retry_candidates_count": len(retry_candidates),
-        "retry_candidates": retry_candidates,
-        "frequent_failures": frequent_failures
-    }
+        return {
+            "status_distribution": status_distribution,
+            "category_distribution": category_distribution,
+            "framework_distribution": framework_distribution,
+            "failure_trends": failure_trends,
+            "retry_candidates_count": len(retry_candidates),
+            "retry_candidates": retry_candidates,
+            "frequent_failures": frequent_failures
+        }
 
 
 @app.get("/api/root-cause-intelligence")
@@ -983,8 +1114,9 @@ def get_root_cause_intelligence(
             category_counts.get(category, 0) + 1
         )
 
-        fingerprint_result = generate_failure_fingerprint(
-            framework=row["framework"],
+        
+        # Generate framework-independent fingerprint.
+        fingerprint_result = generate_cross_framework_fingerprint(
             failure_category=category,
             error_message=row["error_message"],
             stack_trace=row["stack_trace"]
@@ -994,7 +1126,20 @@ def get_root_cause_intelligence(
             incomplete_failures += 1
             continue
 
+        # Preserve original framework-specific fingerprint.
+        framework_result = generate_failure_fingerprint(
+            framework=row["framework"],
+            failure_category=category,
+            error_message=row["error_message"],
+            stack_trace=row["stack_trace"]
+        )
+
         fingerprint = fingerprint_result["fingerprint"]
+
+        framework_fingerprint = (
+            framework_result["fingerprint"]
+            if framework_result else None
+        )
 
         if fingerprint not in root_cause_groups:
 
@@ -1012,6 +1157,9 @@ def get_root_cause_intelligence(
                     "normalized_error"
                 ],
 
+                # Framework-specific fingerprint history.
+                "framework_fingerprints": {},
+
                 "occurrence_count": 0,
                 "affected_tests": [],
                 "runs": [],
@@ -1019,7 +1167,6 @@ def get_root_cause_intelligence(
                 "projects": set(),
                 "frameworks": set(),
 
-                # New intelligence fields
                 "affected_test_map": {},
                 "recurrence_by_project": {},
                 "error_examples": [],
@@ -1029,10 +1176,37 @@ def get_root_cause_intelligence(
 
         group = root_cause_groups[fingerprint]
 
+               # Normalize framework name for consistent reporting.
+        framework_raw = (
+            row["framework"] or "unknown"
+        ).strip()
+
+        framework_key = framework_raw.lower()
+
+        framework_name = {
+            "api": "API",
+            "playwright": "Playwright",
+            "selenium": "Selenium"
+        }.get(framework_key, framework_raw)
+
+        # Record framework-specific fingerprints.
+        if framework_fingerprint:
+            group["framework_fingerprints"].setdefault(
+                framework_key, []
+            )
+
+            if framework_fingerprint not in group[
+                "framework_fingerprints"
+            ][framework_key]:
+                group["framework_fingerprints"][
+                    framework_key
+                ].append(framework_fingerprint)
+
+
         group["occurrence_count"] += 1
 
         group["projects"].add(row["project"])
-        group["frameworks"].add(row["framework"])
+        group["frameworks"].add(framework_name)
 
         # Track first and last occurrence.
         created_at = row["created_at"]
@@ -1050,11 +1224,12 @@ def get_root_cause_intelligence(
             ):
                 group["last_seen"] = created_at
 
+        
         # Unique affected test identification.
+        # Group the same logical test across different frameworks.
         test_key = (
-            row["project"],
-            row["framework"],
-            row["test_id"] or row["name"]
+            row["project"] or "Unknown",
+            row["test_id"] or row["name"] or "Unknown"
         )
 
         if test_key not in group["affected_test_map"]:
@@ -1062,13 +1237,18 @@ def get_root_cause_intelligence(
                 "test_id": row["test_id"],
                 "test_name": row["name"],
                 "project": row["project"],
-                "framework": row["framework"],
-                "occurrence_count": 0
+                "occurrence_count": 0,
+                "frameworks": []
             }
 
-        group["affected_test_map"][test_key][
-            "occurrence_count"
-        ] += 1
+        affected_test = group["affected_test_map"][test_key]
+
+        affected_test["occurrence_count"] += 1
+
+        # Preserve unique framework names for this test.
+        if framework_name not in affected_test["frameworks"]:
+            affected_test["frameworks"].append(framework_name)
+
 
         # Project-wise recurrence.
         project_name = row["project"] or "Unknown"
@@ -1080,12 +1260,16 @@ def get_root_cause_intelligence(
         )
 
         # Preserve execution history.
+        
         group["runs"].append({
             "project": row["project"],
             "run_id": row["run_id"],
+            "framework": framework_name,
+            "framework_fingerprint": framework_fingerprint,
             "status": row["status"],
             "created_at": row["created_at"]
         })
+
 
         # Keep up to 3 representative error examples.
         if len(group["error_examples"]) < 3:

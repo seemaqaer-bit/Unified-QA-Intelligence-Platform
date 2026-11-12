@@ -137,7 +137,82 @@ class TestFailureAnalyticsAPI(unittest.TestCase):
         self.assertEqual(candidate["execution_count"], 2)
         self.assertEqual(candidate["total_retry_count"], 1)
         self.assertEqual(len(candidate["execution_history"]), 2)
+    def test_project_filter(self):
+        response = self.client.get(
+            "/api/failure-analytics",
+            params={"project": "QA Project"}
+        )
 
+        self.assertEqual(response.status_code, 200)
+
+        data = response.json()
+        self.assertEqual(data["status_distribution"]["failed"], 2)
+
+        response = self.client.get(
+            "/api/failure-analytics",
+            params={"project": "Other Project"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status_distribution"], {})
+    def test_framework_filter(self):
+        response = self.client.get(
+            "/api/failure-analytics",
+            params={"framework": "PLAYWRIGHT"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        data = response.json()
+        self.assertEqual(data["status_distribution"]["failed"], 2)
+        self.assertEqual(
+            data["framework_distribution"],
+            [{"framework": "playwright", "total": 2}]
+        )
+
+        response = self.client.get(
+            "/api/failure-analytics",
+            params={"framework": "selenium"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status_distribution"], {})
+
+    def test_invalid_date_range_returns_400(self):
+        response = self.client.get(
+            "/api/failure-analytics",
+            params={
+                "start_date": "2026-11-12",
+                "end_date": "2026-11-10"
+            }
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "Start date cannot be later than end date."
+        )
+
+    def test_date_range_filter(self):
+        response = self.client.get(
+            "/api/failure-analytics",
+            params={
+                "start_date": "2026-11-11",
+                "end_date": "2026-11-11"
+            }
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        data = response.json()
+
+        self.assertEqual(data["status_distribution"]["failed"], 1)
+        self.assertEqual(data["retry_candidates_count"], 1)
+
+        candidate = data["retry_candidates"][0]
+        self.assertEqual(candidate["execution_count"], 1)
+        self.assertEqual(len(candidate["execution_history"]), 1)
+    
     def tearDown(self):
         if hasattr(self, "client"):
             self.client.close()

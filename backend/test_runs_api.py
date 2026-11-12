@@ -4,6 +4,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from adapters.playwright_adapter import PlaywrightAdapter
+from adapters.selenium_testng_adapter import SeleniumTestNGAdapter
+from adapters.api_testng_adapter import ApiTestNGAdapter
 from fastapi import APIRouter, HTTPException
 
 from database import get_connection
@@ -18,6 +20,21 @@ class PlaywrightReportImportRequest(BaseModel):
     environment: str = Field(min_length=1)
 
     report_format: str = "json"
+    report: Any
+
+class SeleniumTestNGReportImportRequest(BaseModel):
+    project: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    environment: str = Field(min_length=1)
+
+    report_format: str = "xml"
+    report: Any
+class ApiTestNGReportImportRequest(BaseModel):
+    project: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    environment: str = Field(min_length=1)
+
+    report_format: str = "xml"
     report: Any
 
 @router.post("/api/test-runs/import/playwright")
@@ -60,7 +77,81 @@ def import_playwright_report(
             status_code=400,
             detail=str(exc)
         ) from exc
-    
+
+@router.post("/api/test-runs/import/selenium")
+def import_selenium_testng_report(
+    request: SeleniumTestNGReportImportRequest
+):
+    try:
+        adapter = SeleniumTestNGAdapter()
+
+        metadata = {
+            "project": request.project,
+            "run_id": request.run_id,
+            "environment": request.environment
+        }
+
+        # Parse TestNG XML report.
+        parsed_data = adapter.parse(
+            request.report,
+            request.report_format
+        )
+
+        # Convert TestNG data into common report schema.
+        normalized_run = adapter.normalize(
+            parsed_data,
+            metadata
+        )
+
+        if not normalized_run.tests:
+            raise HTTPException(
+                status_code=400,
+                detail="Selenium report contains no test results."
+            )
+
+        # Convert common schema to existing API model.
+        run = TestRun(**normalized_run.model_dump())
+
+        # Reuse existing database ingestion logic.
+        return ingest_test_run(run)
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc)
+        ) from exc
+
+@router.post("/api/test-runs/import/api")
+def import_api_testng_report(request: ApiTestNGReportImportRequest):
+    try:
+        adapter = ApiTestNGAdapter()
+
+        metadata = {
+            "project": request.project,
+            "run_id": request.run_id,
+            "environment": request.environment
+        }
+
+        parsed_data = adapter.parse(
+            request.report,
+            request.report_format
+        )
+
+        normalized_run = adapter.normalize(parsed_data, metadata)
+
+        if not normalized_run.tests:
+            raise HTTPException(
+                status_code=400,
+                detail="API report contains no test results."
+            )
+
+        run = TestRun(**normalized_run.model_dump())
+
+        return ingest_test_run(run)
+
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 @router.post("/api/test-runs")
 def ingest_test_run(run: TestRun):
 

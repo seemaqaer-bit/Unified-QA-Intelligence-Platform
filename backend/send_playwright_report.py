@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from adapters.playwright_adapter import PlaywrightAdapter
+
 
 
 # Playwright JSON report location
@@ -32,25 +32,18 @@ unique_id = uuid.uuid4().hex[:6].upper()
 run_id = f"PW-{timestamp}-{unique_id}"
 
 
-# Normalize Playwright report
-adapter = PlaywrightAdapter()
-
-parsed_data = adapter.parse(report, "json")
-
-normalized_run = adapter.normalize(
-    parsed_data,
-    {
-        "project": "Unified QA Platform",
-        "run_id": run_id,
-        "environment": "QA"
-    }
-)
-
-payload = normalized_run.model_dump(mode="json")
+# Prepare raw Playwright report for dedicated import API
+payload = {
+    "project": "Unified QA Platform",
+    "run_id": run_id,
+    "environment": "QA",
+    "report_format": "json",
+    "report": report
+}
 
 
 # Submit report to FastAPI
-url = "http://127.0.0.1:8000/api/test-runs"
+url = "http://127.0.0.1:8000/api/test-runs/import/playwright"
 
 request = urllib.request.Request(
     url,

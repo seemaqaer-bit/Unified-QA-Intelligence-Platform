@@ -155,16 +155,20 @@ class PlaywrightAdapter(BaseAdapter):
         required_fields = ["project", "run_id", "environment"]
 
         for field in required_fields:
-            if not metadata.get(field):
+            value = metadata.get(field)
+
+            if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"Missing required metadata: {field}")
 
         if not isinstance(parsed_data, dict):
             raise ValueError("Parsed Playwright report must be an object.")
 
-        if not isinstance(parsed_data.get("suites"), list):
+        suites = parsed_data.get("suites")
+        if not isinstance(suites, list):
             raise ValueError("Invalid Playwright report: suites must be a list.")
 
-        normalized_tests = []
+        normalized_tests: list[NormalizedTestResult] = []
+        seen_test_ids: set[str] = set()
 
         def safe_int(value: Any) -> int:
             try:
@@ -184,7 +188,12 @@ class PlaywrightAdapter(BaseAdapter):
                         "Invalid Playwright report: each suite must be an object."
                     )
 
-                suite_title = suite.get("title", "")
+                suite_title = suite.get("title")
+
+                if isinstance(suite_title, str):
+                    suite_title = suite_title.strip()
+                else:
+                    suite_title = ""
 
                 current_titles = parent_titles + (
                     [suite_title] if suite_title else []
@@ -201,7 +210,12 @@ class PlaywrightAdapter(BaseAdapter):
                         raise ValueError(
                             "Invalid Playwright report: each spec must be an object."
                         )
-                    spec_title = spec.get("title", "Unnamed test")
+                    spec_title = spec.get("title")
+
+                    if not isinstance(spec_title, str) or not spec_title.strip():
+                        spec_title = "Unnamed test"
+                    else:
+                        spec_title = spec_title.strip()
 
                     full_name = " > ".join(
                         current_titles + [spec_title]
@@ -261,7 +275,7 @@ class PlaywrightAdapter(BaseAdapter):
                         project_name = test.get("projectName", "")
 
                         statuses = [
-                            str(result.get("status", "")).lower()
+                            result.get("status", "").strip().lower()
                             for result in results
                         ]
 
@@ -322,10 +336,49 @@ class PlaywrightAdapter(BaseAdapter):
                             error = result.get("error")
                             errors = result.get("errors", [])
 
-                            if not error and errors:
+                            # Preserve valid non-dictionary error values.
+                            if isinstance(error, dict):
+                                error_message_value = error.get("message")
+                                error_value = error.get("value")
+                                error_stack = error.get("stack")
+
+                                has_valid_details = any(
+                                    isinstance(value, str) and value.strip()
+                                    for value in (
+                                        error_message_value,
+                                        error_value,
+                                        error_stack
+                                    )
+                                )
+
+                                if not has_valid_details:
+                                    error = None
+
+                            if error is None or (
+                                isinstance(error, str) and not error.strip()
+                            ):
                                 if isinstance(errors, list):
-                                    error = errors[0]
-                                else:
+                                    for candidate in errors:
+                                        if isinstance(candidate, dict):
+                                            candidate_values = (
+                                                candidate.get("message"),
+                                                candidate.get("value"),
+                                                candidate.get("stack")
+                                            )
+
+                                            if any(
+                                                isinstance(value, str) and value.strip()
+                                                for value in candidate_values
+                                            ):
+                                                error = candidate
+                                                break
+
+                                        elif isinstance(candidate, str) and candidate.strip():
+                                            error = candidate
+                                            break
+
+                                elif errors:
+                                    # Preserve existing support for dictionary and string values.
                                     error = errors
 
                             if not error:
@@ -335,21 +388,55 @@ class PlaywrightAdapter(BaseAdapter):
 
                             if isinstance(error, dict):
 
-                                error_message = (
+                                raw_error_message = (
                                     error.get("message")
                                     or error.get("value")
                                 )
 
-                                stack_trace = error.get("stack")
+                                raw_stack_trace = error.get("stack")
+
+                                error_message = (
+                                    raw_error_message
+                                    if isinstance(raw_error_message, str)
+                                    else None
+                                )
+
+                                stack_trace = (
+                                    raw_stack_trace
+                                    if isinstance(raw_stack_trace, str)
+                                    else None
+                                )
                                 location = error.get("location") or {}
 
                             else:
                                 error_message = str(error)
 
                             if isinstance(location, dict):
-                                source_file = location.get("file")
-                                line_number = location.get("line")
-                                column_number = location.get("column")
+                                raw_source_file = location.get("file")
+
+                                if isinstance(raw_source_file, str) and raw_source_file.strip():
+                                    source_file = raw_source_file.strip()
+                                else:
+                                    source_file = None
+
+                                raw_line = location.get("line")
+                                raw_column = location.get("column")
+
+                                line_number = (
+                                    int(raw_line)
+                                    if isinstance(raw_line, (int, str))
+                                    and not isinstance(raw_line, bool)
+                                    and str(raw_line).isdigit()
+                                    else None
+                                )
+
+                                column_number = (
+                                    int(raw_column)
+                                    if isinstance(raw_column, (int, str))
+                                    and not isinstance(raw_column, bool)
+                                    and str(raw_column).isdigit()
+                                    else None
+                                )
 
                             break
 
@@ -361,14 +448,29 @@ class PlaywrightAdapter(BaseAdapter):
                             stack_trace
                         )
 
-                        test_id = (
-                            spec.get("id")
-                            or f"{spec.get('file', 'playwright')}::{spec_title}"
-                        )
+                        raw_test_id = spec.get("id")
 
-                        if project_name:
-                            test_id = f"{test_id}::{project_name}"
+                        if isinstance(raw_test_id, str) and raw_test_id.strip():
+                            test_id = raw_test_id.strip()
+                        else:
+                            raw_file = spec.get("file")
 
+                            if isinstance(raw_file, str) and raw_file.strip():
+                                file_name = raw_file.strip()
+                            else:
+                                file_name = "playwright"
+
+                            test_id = f"{file_name}::{spec_title}"
+
+                        if isinstance(project_name, str) and project_name.strip():
+                            test_id = f"{test_id}::{project_name.strip()}"
+                        if test_id in seen_test_ids:
+                            raise ValueError(
+                                f"Duplicate test ID detected in Playwright report: {test_id}"
+                            )
+
+                        seen_test_ids.add(test_id)
+                        
                         # Append every test, including passed and skipped.
                         normalized_tests.append(
                             NormalizedTestResult(
@@ -399,7 +501,10 @@ class PlaywrightAdapter(BaseAdapter):
 
         # Start processing from root suites.
         walk_suites(parsed_data["suites"], [])
-
+        if not normalized_tests:
+            raise ValueError(
+                "Invalid Playwright report: report contains no tests and no test results."
+            )
         return NormalizedTestRun(
             project=metadata["project"],
             run_id=metadata["run_id"],

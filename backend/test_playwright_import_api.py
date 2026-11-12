@@ -280,5 +280,86 @@ def test_duplicate_playwright_import_returns_409(
 
     assert run_count == 1
     assert result_count == 1
+def test_import_playwright_persists_run_and_results(
+    client,
+    isolated_test_database,
+):
+    report = {
+        "suites": [
+            {
+                "title": "Login Tests",
+                "specs": [
+                    {
+                        "title": "Invalid Login",
+                        "id": "TC-PERSIST-001",
+                        "file": "tests/login.spec.js",
+                        "tests": [
+                            {
+                                "projectName": "chromium",
+                                "results": [
+                                    {
+                                        "status": "failed",
+                                        "duration": 350,
+                                        "retry": 1,
+                                        "error": {
+                                            "message": "Login assertion failed"
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+
+    payload = make_payload(
+        report,
+        run_id="PW-PERSIST-001",
+    )
+
+    response = client.post(
+        "/api/test-runs/import/playwright",
+        json=payload,
+    )
+
+    assert response.status_code == 200
+
+    with sqlite3.connect(isolated_test_database) as conn:
+        run = conn.execute("""
+            SELECT project, run_id, framework, environment,
+                   total_tests, total_duration_ms
+            FROM test_runs
+            WHERE run_id = ?
+        """, ("PW-PERSIST-001",)).fetchone()
+
+        result = conn.execute("""
+            SELECT test_id, name, status, duration_ms,
+                   retry_count, error_message
+            FROM test_results
+            WHERE run_db_id = (
+                SELECT id FROM test_runs
+                WHERE run_id = ?
+            )
+        """, ("PW-PERSIST-001",)).fetchone()
+
+    assert run == (
+        "API Test Project",
+        "PW-PERSIST-001",
+        "playwright",
+        "QA",
+        1,
+        350,
+    )
+
+    assert result == (
+        "TC-PERSIST-001::chromium",
+        "Login Tests > Invalid Login",
+        "failed",
+        350,
+        1,
+        "Login assertion failed",
+    )
 
 

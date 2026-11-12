@@ -63,3 +63,44 @@ def generate_failure_fingerprint(
         "fingerprint": fingerprint,
         "normalized_error": normalized_error
     }
+
+def generate_cross_framework_fingerprint(
+    failure_category,
+    error_message,
+    stack_trace=None
+):
+    """
+    Generate a framework-independent fingerprint.
+
+    Equivalent failures from Selenium, Playwright and API
+    testing should produce the same fingerprint.
+    """
+
+    normalized_error = normalize_error(
+        error_message,
+        stack_trace
+    )
+
+    if normalized_error is None:
+        return None
+
+    normalized_category = (
+        (failure_category or "unknown")
+        .lower()
+        .strip()
+    )
+
+    fingerprint_data = "|".join([
+        normalized_category,
+        normalized_error
+    ])
+
+    fingerprint = hashlib.sha256(
+        fingerprint_data.encode("utf-8")
+    ).hexdigest()
+
+    return {
+        "fingerprint": fingerprint,
+        "normalized_error": normalized_error
+    }
+
