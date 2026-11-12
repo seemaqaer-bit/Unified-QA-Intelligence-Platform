@@ -1,7 +1,10 @@
 
 import unittest
 
-from rtm_gap_analyzer import analyze_rtm_gaps
+from rtm_gap_analyzer import (
+    analyze_rtm_gaps,
+    get_scenario_recommendations
+)
 
 
 class TestRTMGapAnalyzer(unittest.TestCase):
@@ -180,6 +183,174 @@ class TestRTMGapAnalyzer(unittest.TestCase):
         self.assertEqual(
             result["analysis_method"], "rule_based"
         )
+
+    def test_coverage_percentages(self):
+        result = analyze_rtm_gaps(
+            self.requirements,
+            self.acceptance_criteria,
+            self.test_cases,
+            self.mappings
+        )
+
+        summary = result["summary"]
+
+        self.assertEqual(
+            summary["coverage_percentage"], 33.33
+        )
+        self.assertEqual(
+            summary["complete_coverage_percentage"], 33.33
+        )
+        self.assertEqual(
+            summary["traceability_percentage"], 66.67
+        )
+        self.assertEqual(
+            summary["acceptance_criteria_coverage_percentage"], 50.0
+        )
+
+    def test_duplicate_mapping_detection(self):
+        mappings = self.mappings + [self.mappings[0].copy()]
+
+        result = analyze_rtm_gaps(
+            self.requirements,
+            self.acceptance_criteria,
+            self.test_cases,
+            mappings
+        )
+
+        self.assertEqual(
+            result["summary"]["duplicate_mappings"], 1
+        )
+        self.assertEqual(len(result["duplicate_mappings"]), 1)
+
+    def test_invalid_mapping_detection(self):
+        mappings = self.mappings + [{
+            "requirement_id": 1,
+            "acceptance_criteria_id": 101,
+            "test_case_id": 999
+        }]
+
+        result = analyze_rtm_gaps(
+            self.requirements,
+            self.acceptance_criteria,
+            self.test_cases,
+            mappings
+        )
+
+        self.assertEqual(
+            result["summary"]["invalid_mappings"], 1
+        )
+
+        self.assertEqual(
+            result["summary"]["valid_mappings"], 2
+        )
+
+    def test_direct_mapping_does_not_complete_acceptance_criteria(self):
+        mappings = self.mappings + [{
+            "requirement_id": 1,
+            "acceptance_criteria_id": None,
+            "test_case_id": 202
+        }]
+
+        result = analyze_rtm_gaps(
+            self.requirements,
+            self.acceptance_criteria,
+            self.test_cases,
+            mappings
+        )
+
+        requirement = next(
+            item for item in result["requirement_gaps"]
+            if item["requirement_id"] == "1"
+        )
+
+        self.assertEqual(
+            requirement["coverage_status"], "partially_covered"
+        )
+
+        self.assertEqual(
+            result["summary"]["partially_covered"], 1
+        )
+
+    def test_cross_project_mapping_detection(self):
+        requirements = [
+            {
+                "id": 1,
+                "project": "Project A",
+                "title": "User Login",
+                "description": "User login functionality"
+            }
+        ]
+
+        test_cases = [
+            {
+                "id": 201,
+                "project": "Project B",
+                "title": "Verify user login",
+                "scenario_type": "positive"
+            }
+        ]
+
+        mappings = [{
+            "requirement_id": 1,
+            "acceptance_criteria_id": None,
+            "test_case_id": 201
+        }]
+
+        result = analyze_rtm_gaps(
+            requirements,
+            [],
+            test_cases,
+            mappings
+        )
+
+        self.assertEqual(
+            result["summary"]["invalid_mappings"], 1
+        )
+
+        self.assertEqual(
+            result["summary"]["fully_covered"], 0
+        )
+
+        self.assertEqual(
+            result["summary"]["uncovered"], 1
+        )
+
+        self.assertIn(
+            "Test case belongs to a different project",
+            result["invalid_mappings"][0]["errors"]
+        )
+    def test_suspicious_mapping_preserves_mapping_id(self):
+
+        mappings = self.mappings + [{
+            "id": 303,
+            "requirement_id": 3,
+            "acceptance_criteria_id": None,
+            "test_case_id": 201
+        }]
+
+        result = analyze_rtm_gaps(
+            self.requirements,
+            self.acceptance_criteria,
+            self.test_cases,
+            mappings
+        )
+
+        suspicious = next(
+            item for item in result["suspicious_mappings"]
+            if item["mapping_id"] == 303
+        )
+
+        self.assertEqual(suspicious["mapping_id"], 303)
+        self.assertEqual(suspicious["requirement_id"], "3")
+        self.assertEqual(suspicious["test_case_id"], "201")
+
+    def test_boundary_scenario_recommendation(self):
+        missing = get_scenario_recommendations(
+            "The system must validate the minimum and maximum age limit",
+            ["positive", "negative"]
+        )
+
+        self.assertIn("boundary", missing)
 
 
 if __name__ == "__main__":

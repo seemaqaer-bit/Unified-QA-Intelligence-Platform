@@ -17,11 +17,17 @@ from failure_analyzer import analyze_failure
             "Expected: Wrong Received: Correct Timeout: 5000ms",
             "assertion",
         ),
+        ("Login failed: invalid credentials", "authentication"),
+        ("Authentication failed: session expired", "authentication"),
+        ("HTTP 401 Unauthorized", "authentication"),
     ],
 )
 def test_failure_classification(error_message, expected_category):
     result = analyze_failure(error_message, framework="playwright")
-
+    ("Login failed: invalid credentials", "authentication"),
+    ("Authentication failed: session expired", "authentication"),
+    ("HTTP 401 Unauthorized", "authentication"),
+    "assertion",
     assert isinstance(result, dict)
     assert result["failure_category"] == expected_category
     assert "confidence" in result
@@ -59,5 +65,53 @@ def test_framework_insight_is_returned():
         "HTTP 500 Internal Server Error",
         framework="playwright",
     )
-
     assert "Playwright" in result["framework_insight"]
+
+def test_authentication_has_priority_over_api():
+    result = analyze_failure(
+        "HTTP 401 Unauthorized",
+        framework="playwright",
+    )
+
+    assert result["failure_category"] == "authentication"
+    assert result["severity"] == "high"
+    assert result["confidence"] == 0.88
+def test_assertion_expected_and_actual_values():
+    result = analyze_failure(
+        'expect(page).toHaveTitle(expected) failed '
+        'Expected: "This title should not exist" '
+        'Received: "Fast and reliable end-to-end testing"',
+        framework="playwright",
+    )
+
+    assert result["failure_category"] == "assertion"
+    assert result["expected_value"] == "This title should not exist"
+    assert result["actual_value"] == "Fast and reliable end-to-end testing"
+
+
+def test_non_assertion_has_no_expected_actual_values():
+    result = analyze_failure(
+        "TimeoutError: operation timed out",
+        framework="playwright",
+    )
+
+    assert result["expected_value"] is None
+    assert result["actual_value"] is None
+def test_playwright_assertion_timeout_is_classified_as_assertion():
+    result = analyze_failure(
+        "expect(page).toHaveTitle(expected) failed "
+        "Expected: Home Received: Login Timeout: 5000ms",
+        framework="playwright",
+    )
+
+    assert result["failure_category"] == "assertion"
+
+
+def test_explicit_timeout_error_is_classified_as_timeout():
+    result = analyze_failure(
+        "TimeoutError: locator.click: Timeout 5000ms exceeded",
+        framework="playwright",
+    )
+
+    assert result["failure_category"] == "timeout"
+    

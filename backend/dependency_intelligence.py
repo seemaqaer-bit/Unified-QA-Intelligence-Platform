@@ -1,4 +1,5 @@
 ﻿import json
+import os
 from logging import root
 import re
 from pathlib import Path
@@ -236,6 +237,153 @@ def discover_manifests(root):
                 manifests.append(path)
 
     return sorted(manifests)
+
+
+def detect_project_frameworks(project_path, components, max_files=5000):
+    root = Path(project_path).expanduser().resolve(strict=True)
+
+    declared_packages = {
+        package.get("name", "").lower()
+        for component in components
+        for package in component.get("packages", [])
+    }
+
+    evidence = []
+    detected = set()
+    scanned_files = 0
+    scan_limit_reached = False
+    playwright_config_found = False
+    typescript_source_found = False
+    playwright_test_files = []
+
+    config_names = {
+        "playwright.config.ts",
+        "playwright.config.js",
+        "playwright.config.mjs",
+        "playwright.config.cjs",
+    }
+
+    for current, dirs, files in os.walk(root):
+        current_path = Path(current)
+
+        dirs[:] = [
+            name for name in dirs
+            if name not in EXCLUDED_DIRS
+            and not (current_path / name).is_symlink()
+        ]
+
+        for filename in files:
+            file_path = current_path / filename
+
+            if file_path.is_symlink():
+                continue
+
+            if scanned_files >= max_files:
+                scan_limit_reached = True
+                break
+
+            scanned_files += 1
+            lower_name = filename.lower()
+            relative_path = str(file_path.relative_to(root))
+
+            if lower_name in config_names:
+                try:
+                    config_content = file_path.read_text(
+                        encoding="utf-8",
+                        errors="replace"
+                    )[:256 * 1024]
+
+                    has_playwright_import = bool(re.search(
+                        r"""(?:from\s*|require\s*\(\s*)['"](?:@playwright/test|playwright)['"]""",
+                        config_content
+                    ))
+
+                    if has_playwright_import:
+                        playwright_config_found = True
+                        detected.add("playwright")
+
+                        evidence.append({
+                            "framework": "playwright",
+                            "source": relative_path,
+                            "evidence_type": "configuration_file"
+                        })
+
+                except OSError:
+                    pass
+
+            if (
+                lower_name.startswith("tsconfig")
+                and lower_name.endswith(".json")
+            ):
+                typescript_source_found = True
+                evidence.append({
+                    "framework": "typescript",
+                    "source": relative_path,
+                    "evidence_type": "typescript_configuration"
+                })
+
+            elif lower_name.endswith((".ts", ".tsx")):
+                typescript_source_found = True
+                evidence.append({
+                    "framework": "typescript",
+                    "source": relative_path,
+                    "evidence_type": "typescript_source"
+                })
+
+            if lower_name.endswith((
+                ".spec.ts",
+                ".test.ts",
+                ".spec.js",
+                ".test.js",
+            )):
+                playwright_test_files.append(relative_path)
+
+        if scan_limit_reached:
+            break
+
+    if typescript_source_found:
+        detected.add("typescript")
+
+    if playwright_config_found:
+        for relative_path in playwright_test_files:
+            evidence.append({
+                "framework": "playwright",
+                "source": relative_path,
+                "evidence_type": "test_file_pattern"
+            })
+
+    dependency_findings = []
+
+    if (
+        "playwright" in detected
+        and not declared_packages.intersection({
+            "@playwright/test",
+            "playwright",
+        })
+    ):
+        dependency_findings.append({
+            "framework": "playwright",
+            "severity": "warning",
+            "finding": "dependency_not_declared",
+            "expected_packages": [
+                "@playwright/test",
+                "playwright",
+            ],
+            "message": (
+                "Playwright configuration was detected, but "
+                "no Playwright dependency is declared in "
+                "the discovered dependency manifests."
+            ),
+        })
+
+    return {
+        "detected_frameworks": sorted(detected),
+        "framework_evidence": evidence,
+        "dependency_findings": dependency_findings,
+        "scanned_files": scanned_files,
+        "scan_limit_reached": scan_limit_reached,
+    }
+
 
 def check_npm_version_compatibility(declared, resolved):
     """
@@ -564,11 +712,19 @@ def analyze_dependencies(project_path):
                 f"{type(exc).__name__}"
             )
 
-    all_frameworks = sorted({
-        framework
-        for component in components
-        for framework in component["frameworks"]
-    })
+    project_framework_report = detect_project_frameworks(
+                root,
+                components
+            )
+
+    all_frameworks = sorted(
+                {
+                    framework
+                    for component in components
+                    for framework in component["frameworks"]
+                }
+                | set(project_framework_report["detected_frameworks"])
+            )
     lockfile_findings = [
         {
             "component": component.get("component_name"),
@@ -589,6 +745,15 @@ def analyze_dependencies(project_path):
     )
 
     return {
+                "framework_evidence": project_framework_report[
+            "framework_evidence"
+        ],
+        "dependency_findings": project_framework_report[
+            "dependency_findings"
+        ],
+        "framework_scan_limit_reached": project_framework_report[
+            "scan_limit_reached"
+        ],
         "project_name": root.name,
         "analysis_mode": "read_only",
         "component_count": len(components),

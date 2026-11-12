@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 import project_registry as registry
 from project_scanner import scan_project
+from project_understanding import understand_project
+
 
 
 router = APIRouter(
@@ -96,6 +98,60 @@ def run_project_scan(project_id: int):
         )
 
 
+@router.post("/{project_id}/understand")
+def run_project_understanding(project_id: int):
+    project = registry.get_project(project_id)
+
+    if not project:
+        raise HTTPException(
+            status_code=404,
+            detail="Registered project not found."
+        )
+
+    try:
+        # Step 1: Scan project only once
+        scan_report = scan_project(project["root_path"])
+
+        # Step 2: Save scan report
+        saved_scan = registry.save_project_scan(
+            project_id=project_id,
+            scan_report=scan_report,
+            scan_status="completed"
+        )
+
+        # Step 3: Reuse the same scan report
+        understanding_report = understand_project(
+            project["root_path"],
+            scan_report=scan_report
+        )
+
+        # Step 4: Save understanding report
+        saved_understanding = registry.save_project_understanding(
+            project_id=project_id,
+            scan_id=saved_scan["id"],
+            report=understanding_report,
+            analysis_status="completed"
+        )
+
+        return {
+            "message": "Project scan and understanding completed successfully.",
+            "project": {
+                "id": project["id"],
+                "name": project["name"],
+                "root_path": project["root_path"]
+            },
+            "scan": saved_scan,
+            "understanding": saved_understanding,
+            "report": understanding_report
+        }
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Project understanding failed: {str(exc)}"
+        )
+
+
 @router.get("/{project_id}/scans")
 def get_project_scan_history(project_id: int):
     project = registry.get_project(project_id)
@@ -114,6 +170,28 @@ def get_project_scan_history(project_id: int):
         "scans": scans
     }
 
+@router.get("/scans/compare")
+def compare_saved_project_scans(
+    baseline_scan_id: int,
+    target_scan_id: int
+):
+    try:
+        return registry.compare_project_scans(
+            baseline_scan_id=baseline_scan_id,
+            target_scan_id=target_scan_id
+        )
+
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc)
+        )
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc)
+        )
 
 @router.get("/scans/{scan_id}")
 def get_complete_scan_report(scan_id: int):

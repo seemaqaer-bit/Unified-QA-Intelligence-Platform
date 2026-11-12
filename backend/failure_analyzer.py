@@ -46,6 +46,7 @@ FAILURE_RULES = [
         "authentication failed",
         "authentication error",
         "unauthenticated",
+        "unauthorized",
         "session expired",
         "invalid credentials",
         "access denied",
@@ -111,7 +112,7 @@ FAILURE_RULES = [
             "response code",
             "bad request",
             "internal server error",
-            "unauthorized",
+            
         ],
         "cause": "The API response may not match the expected behavior.",
         "recommendation": "Verify endpoint, request payload, authentication and HTTP response.",
@@ -132,15 +133,101 @@ FRAMEWORK_INSIGHTS = {
     "selenium": "Review Selenium WebDriver logs, explicit waits, locator strategy and browser console.",
 }
 
+import re
+
+
+def _extract_expected_actual(error_text: str):
+    expected_match = re.search(
+        r"Expected:\s*(.*?)\s+(?:Received|Actual):",
+        error_text,
+        re.IGNORECASE | re.DOTALL
+    )
+
+    actual_match = re.search(
+        r"(?:Received|Actual):\s*(.*?)(?=\s+(?:Timeout:|Call log:)|$)",
+        error_text,
+        re.IGNORECASE | re.DOTALL
+    )
+
+    def clean_value(value):
+        if not value:
+            return None
+
+        value = value.strip()
+
+        if (
+            len(value) >= 2
+            and value[0] == value[-1]
+            and value[0] in ("'", '"')
+        ):
+            value = value[1:-1]
+
+        return value or None
+
+    expected_value = clean_value(
+        expected_match.group(1) if expected_match else None
+    )
+
+    actual_value = clean_value(
+        actual_match.group(1) if actual_match else None
+    )
+
+    return expected_value, actual_value
+import re
+
+
+def _extract_expected_actual(error_text: str):
+    expected_match = re.search(
+        r"Expected:\s*(.*?)\s+(?:Received|Actual):",
+        error_text,
+        re.IGNORECASE | re.DOTALL
+    )
+
+    actual_match = re.search(
+        r"(?:Received|Actual):\s*(.*?)(?=\s+(?:Timeout:|Call log:)|$)",
+        error_text,
+        re.IGNORECASE | re.DOTALL
+    )
+
+    def clean_value(value):
+        if not value:
+            return None
+
+        value = value.strip()
+
+        if (
+            len(value) >= 2
+            and value[0] == value[-1]
+            and value[0] in ("'", '"')
+        ):
+            value = value[1:-1]
+
+        return value or None
+
+    expected_value = clean_value(
+        expected_match.group(1) if expected_match else None
+    )
+
+    actual_value = clean_value(
+        actual_match.group(1) if actual_match else None
+    )
+
+    return expected_value, actual_value
 
 def analyze_failure(
     error_message: str | None,
     stack_trace: str | None = None,
     framework: str | None = None,
 ):
-    error_text = " ".join(
-        filter(None, [error_message, stack_trace])
-    ).lower()
+    raw_error_text = " ".join(
+    filter(None, [error_message, stack_trace])
+    )
+
+    error_text = raw_error_text.lower()
+
+    expected_value, actual_value = _extract_expected_actual(
+        raw_error_text
+    )
 
     framework_name = (framework or "unknown").strip().lower()
 
@@ -193,6 +280,8 @@ def analyze_failure(
                 "debugging_steps": selected_rule["debugging_steps"],
                 "framework_insight": framework_insight,
                 "confidence": selected_rule["confidence"],
+                "expected_value": expected_value,
+                "actual_value": actual_value,
                 "analysis_type": "rule_based",
             }
 
@@ -210,6 +299,8 @@ def analyze_failure(
                 "debugging_steps": rule["debugging_steps"],
                 "framework_insight": framework_insight,
                 "confidence": rule["confidence"],
+                "expected_value": expected_value,
+                "actual_value": actual_value,
                 "analysis_type": "rule_based",
             }
 
@@ -232,20 +323,6 @@ def analyze_failure(
         "confidence": 0.0,
         "analysis_type": "rule_based",
     }
+
      
-    # Priority 2 onwards: Existing classification rules
-    for rule in FAILURE_RULES:
-        if any(keyword in error_text for keyword in rule["keywords"]):
-            return {
-                "framework": framework,
-                "failure_category": rule["category"],
-                "probable_cause": rule["cause"],
-                "root_cause": rule["cause"],
-                "severity": rule["severity"],
-                "recommendation": rule["recommendation"],
-                "qa_recommendation": rule["recommendation"],
-                "debugging_steps": rule["debugging_steps"],
-                "framework_insight": framework_insight,
-                "confidence": rule["confidence"],
-                "analysis_type": "rule_based",
-            }
+    

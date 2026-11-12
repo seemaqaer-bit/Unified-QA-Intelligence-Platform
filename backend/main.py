@@ -1,18 +1,21 @@
-from project_registry_api import router as project_registry_router
-from project_understanding_api import router as project_understanding_router
-from typing import Literal, Any
-from pathlib import Path
 import sqlite3
+from datetime import date
+from typing import Literal, Any
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from database import get_connection
+
+
+from project_registry_api import router as project_registry_router
+from project_understanding_api import router as project_understanding_router
+
 from requirement_intelligence import analyze_requirements
 from rtm_gap_analyzer import analyze_rtm_gaps
-from uuid import uuid4
 from api_automation_engine import execute_api_test, redact_secrets
-
-
 from failure_analyzer import analyze_failure
 from test_data_intelligence import analyze_test_data
 from failure_fingerprint import generate_failure_fingerprint
@@ -22,11 +25,30 @@ from test_data_generator import (
 )
 from test_case_generator import generate_test_cases
 from requirement_evidence_validator import validate_generated_scenarios
+from test_run_models import TestRun, TestResult, STATUSES
+from test_runs_api import router as test_runs_router, ingest_test_run
+from project_workflow_api import router as project_workflow_router
+from test_runs_api import router as test_runs_router, ingest_test_run
+from requirement_document_router import router as requirement_document_router
+from requirement_review_router import router as requirement_review_router
+from rtm_mapping_review_router import (
+    router as rtm_mapping_review_router
+)
+from requirement_rtm_import_router import (
+    router as requirement_rtm_import_router
+)
 
 
 app = FastAPI(title="Unified QA Intelligence Platform")
 app.include_router(project_understanding_router)
 app.include_router(project_registry_router)
+app.include_router(test_runs_router)
+app.include_router(project_workflow_router)
+app.include_router(rtm_mapping_review_router)
+app.include_router(requirement_document_router)
+app.include_router(requirement_review_router)
+app.include_router(requirement_rtm_import_router)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -41,35 +63,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DB_PATH = Path(__file__).resolve().parent / "qa_platform.db"
 
 
-class TestResult(BaseModel):
-    test_id: str
-    name: str
-    status: Literal[
-        "passed", "failed", "skipped",
-        "timed_out", "error", "flaky", "unknown"
-    ]
-    duration_ms: int = Field(default=0, ge=0)
-    retry_count: int = Field(default=0, ge=0)
-    failure_category: str | None = None
-    error_message: str | None = None
-    stack_trace: str | None = None
-    source_file: str | None = None
-    line_number: int | None = None
-    column_number: int | None = None
-
-    # Optional RTM integration
-    rtm_test_case_key: str | None = None
-
-
-class TestRun(BaseModel):
-    project: str
-    run_id: str
-    framework: str = Field(min_length=1)
-    environment: str
-    tests: list[TestResult]
 class APIExecutionRequest(BaseModel):
     project: str = Field(min_length=1)
     environment: str = "QA"
@@ -172,20 +167,7 @@ class RequirementTestCaseMappingRequest(BaseModel):
     acceptance_criteria_id: int | None = Field(default=None, gt=0)
     test_case_id: int = Field(gt=0)
 
-STATUSES = [
-    "passed", "failed", "skipped",
-    "timed_out", "error", "flaky", "unknown"
-]
 
-
-def get_connection():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-
-    # Enable foreign key constraints
-    conn.execute("PRAGMA foreign_keys = ON")
-
-    return conn
 
 
 def initialize_database():
@@ -285,6 +267,123 @@ def initialize_database():
                 UNIQUE(requirement_id, acceptance_criteria_id, test_case_id)
             )
         """)
+        
+        # RTM Module: Mapping Review History
+        # Each reviewer decision is stored as a separate record.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS rtm_mapping_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+                mapping_id INTEGER NOT NULL,
+
+                decision TEXT NOT NULL
+                    CHECK (
+                        decision IN (
+                            'confirmed',
+                            'needs_correction'
+                        )
+                    ),
+
+                reviewed_by TEXT NOT NULL,
+
+                reviewer_comments TEXT,
+
+                reviewed_at TEXT NOT NULL
+                    DEFAULT CURRENT_TIMESTAMP,
+
+                FOREIGN KEY(mapping_id)
+                    REFERENCES requirement_test_case_map(id)
+                    ON DELETE RESTRICT
+            )
+        """)
+                # Prevent modification of existing RTM review history.
+        conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS
+            prevent_rtm_review_update
+            BEFORE UPDATE ON rtm_mapping_reviews
+            BEGIN
+                SELECT RAISE(
+                    ABORT,
+                    'RTM review history cannot be updated.'
+                );
+            END
+        """)
+
+        # Prevent deletion of existing RTM review history.
+        conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS
+            prevent_rtm_review_delete
+            BEFORE DELETE ON rtm_mapping_reviews
+            BEGIN
+                SELECT RAISE(
+                    ABORT,
+                    'RTM review history cannot be deleted.'
+                );
+            END
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_rtm_mapping_reviews_mapping_id
+            ON rtm_mapping_reviews(mapping_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_rtm_mapping_reviews_reviewed_at
+            ON rtm_mapping_reviews(reviewed_at)
+        """)
+
+        # Requirement Review & Approval
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS requirement_item_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+                extracted_item_id INTEGER NOT NULL UNIQUE,
+
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending', 'approved', 'rejected')),
+
+                edited_title TEXT,
+                edited_description TEXT,
+                edited_fields_json TEXT,
+
+                reviewer_comments TEXT,
+                reviewed_by TEXT,
+
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                reviewed_at TEXT,
+
+                FOREIGN KEY(extracted_item_id)
+                    REFERENCES requirement_extracted_items(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_requirement_reviews_status
+            ON requirement_item_reviews(status)
+        """)
+
+        # Backfill review records for previously extracted items.
+        # Safe to execute repeatedly; existing review records are preserved.
+        extracted_table_exists = conn.execute("""
+            SELECT 1
+            FROM sqlite_master
+            WHERE type = 'table'
+              AND name = 'requirement_extracted_items'
+        """).fetchone()
+
+        if extracted_table_exists:
+            conn.execute("""
+                INSERT OR IGNORE INTO requirement_item_reviews (
+                    extracted_item_id
+                )
+                SELECT id
+                FROM requirement_extracted_items
+            """)
+
 
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_rtm_requirements_project
@@ -415,248 +514,9 @@ def execute_api_automation(request: APIExecutionRequest):
         "database": saved_result
     }
 
-@app.post("/api/test-runs")
-def ingest_test_run(run: TestRun):
-
-    counts = {
-        status: sum(
-            1 for test in run.tests
-            if test.status == status
-        )
-        for status in STATUSES
-    }
-
-    total_duration = sum(
-        test.duration_ms for test in run.tests
-    )
-
-    try:
-        with get_connection() as conn:
-
-             # Validate RTM test case references when provided
-            for test in run.tests:
-
-                if test.rtm_test_case_key:
-                    rtm_test_case = conn.execute("""
-                        SELECT id
-                        FROM rtm_test_cases
-                        WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
-                        AND LOWER(TRIM(test_case_key)) =
-                            LOWER(TRIM(?))
-                    """, (
-                        run.project.strip(),
-                        test.rtm_test_case_key.strip()
-                    )).fetchone()
-
-                    if not rtm_test_case:
-                        raise HTTPException(
-                            status_code=400,
-                            detail=(
-                                f"RTM test case "
-                                f"'{test.rtm_test_case_key}' "
-                                f"does not exist in project "
-                                f"'{run.project}'."
-                            )
-                        )
-            cursor = conn.execute("""
-            
-                INSERT INTO test_runs (
-                    project, run_id, framework, environment,
-                    total_tests, total_duration_ms
-                )
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (
-                run.project,
-                run.run_id,
-                run.framework,
-                run.environment,
-                len(run.tests),
-                total_duration
-            ))
-
-            run_db_id = cursor.lastrowid
-
-            conn.executemany("""
-                INSERT INTO test_results (
-                    run_db_id, test_id, name, status,
-                    duration_ms, retry_count, failure_category,
-                    error_message, stack_trace,
-                    source_file, line_number, column_number,
-                    rtm_test_case_key
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [
-                (
-                    run_db_id,
-                    test.test_id,
-                    test.name,
-                    test.status,
-                    test.duration_ms,
-                    test.retry_count,
-                    test.failure_category,
-                    test.error_message,
-                    test.stack_trace,
-                    test.source_file,
-                    test.line_number,
-                    test.column_number,
-                    test.rtm_test_case_key
-                )
-                for test in run.tests
-            ])
-
-    except sqlite3.IntegrityError:
-        raise HTTPException(
-            status_code=409,
-            detail="This run_id already exists for this project."
-        )
-
-    return {
-        "message": "Test run saved successfully",
-        "run_id": run.run_id,
-        "framework": run.framework,
-        "total_tests": len(run.tests),
-        "results": counts,
-        "total_duration_ms": total_duration
-    }
-
 
 # Updated endpoint: includes individual status counts
-@app.get("/api/test-runs")
-def get_test_runs():
-    with get_connection() as conn:
-        rows = conn.execute("""
-            SELECT
-                tr.project,
-                tr.run_id,
-                tr.framework,
-                tr.environment,
-                tr.total_tests,
-                tr.total_duration_ms,
-                tr.created_at,
 
-                COUNT(res.id) AS result_count,
-
-                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'passed'
-                    THEN 1 ELSE 0 END) AS passed,
-
-                SUM(CASE WHEN LOWER(TRIM(res.status)) IN ('failed', 'timed_out', 'error')
-                    THEN 1 ELSE 0 END) AS failed,
-
-                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'skipped'
-                    THEN 1 ELSE 0 END) AS skipped,
-
-                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'flaky'
-                    THEN 1 ELSE 0 END) AS flaky,
-
-                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'timed_out'
-                    THEN 1 ELSE 0 END) AS timed_out,
-
-                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'error'
-                    THEN 1 ELSE 0 END) AS error,
-
-                SUM(CASE WHEN LOWER(TRIM(res.status)) = 'unknown'
-                    THEN 1 ELSE 0 END) AS unknown
-
-            FROM test_runs tr
-            LEFT JOIN test_results res
-                ON tr.id = res.run_db_id
-            GROUP BY tr.id
-            ORDER BY tr.id DESC
-        """).fetchall()
-
-    return {"test_runs": [dict(row) for row in rows]}
-
-
-@app.get("/api/test-runs/{project}/{run_id}/tests")
-def get_run_tests(project: str, run_id: str):
-
-    with get_connection() as conn:
-        
-        run = conn.execute("""
-            SELECT id FROM test_runs
-            WHERE project = ? AND run_id = ?
-        """, (project, run_id)).fetchone()
-
-        if run is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Test run not found"
-            )
-
-        rows = conn.execute("""
-                    SELECT
-                        test_id,
-                        name,
-                        status,
-                        duration_ms,
-                        retry_count,
-                        failure_category,
-                        error_message,
-                        stack_trace,
-                        source_file,
-                        line_number,
-                        column_number,
-                        rtm_test_case_key
-                    FROM test_results
-                    WHERE run_db_id = ?
-                    ORDER BY id
-                """, (run["id"],)).fetchall()
-
-        return {
-                "run_id": run_id,
-                "tests": [dict(row) for row in rows]
-            }
-
-
-@app.get("/api/summary")
-def get_test_summary():
-
-    with get_connection() as conn:
-
-        total_runs = conn.execute(
-            "SELECT COUNT(*) FROM test_runs"
-        ).fetchone()[0]
-
-        rows = conn.execute("""
-            SELECT LOWER(TRIM(status)), COUNT(*)
-            FROM test_results
-            GROUP BY LOWER(TRIM(status))
-        """).fetchall()
-
-    status_counts = dict(rows)
-
-    passed = status_counts.get("passed", 0)
-
-    failed = (
-        status_counts.get("failed", 0)
-        + status_counts.get("timed_out", 0)
-        + status_counts.get("timeout", 0)
-        + status_counts.get("timed out", 0)
-        + status_counts.get("error", 0)
-    )
-
-    skipped = status_counts.get("skipped", 0)
-    flaky = status_counts.get("flaky", 0)
-    unknown = status_counts.get("unknown", 0)
-
-    total_tests = sum(status_counts.values())
-
-    pass_percentage = (
-        round((passed / total_tests) * 100, 2)
-        if total_tests > 0
-        else 0
-    )
-
-    return {
-        "total_runs": total_runs,
-        "total_tests": total_tests,
-        "passed": passed,
-        "failed": failed,
-        "skipped": skipped,
-        "flaky": flaky,
-        "unknown": unknown,
-        "pass_percentage": pass_percentage,
-    }
 @app.post("/api/analyze-failure")
 def analyze_test_failure(request: FailureAnalysisRequest):
 
@@ -843,14 +703,15 @@ def get_failure_analytics():
         # 3. Framework-wise failure distribution
         framework_rows = conn.execute("""
             SELECT
-                tr.framework,
+                LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
+                    AS framework,
                 COUNT(*) AS total
             FROM test_runs tr
             JOIN test_results res
                 ON tr.id = res.run_db_id
             WHERE LOWER(TRIM(res.status))
                 IN ('failed', 'error', 'timed_out', 'flaky')
-            GROUP BY tr.framework
+            GROUP BY LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
             ORDER BY total DESC
         """).fetchall()
 
@@ -884,31 +745,59 @@ def get_failure_analytics():
             for row in trend_rows
         ]
 
-        
+
               # 5. Retry candidates - grouped by unique test
         retry_rows = conn.execute("""
-            SELECT
-                tr.project,
-                tr.run_id,
-                tr.framework,
-                tr.created_at,
-                res.id AS result_id,
-                res.test_id,
-                res.name,
-                res.status,
-                res.duration_ms,
-                res.retry_count,
-                res.failure_category,
-                res.rtm_test_case_key
-            FROM test_runs tr
-            JOIN test_results res
-                ON tr.id = res.run_db_id
-            WHERE COALESCE(res.retry_count, 0) > 0
-            ORDER BY
-                tr.created_at DESC,
-                tr.id DESC,
-                res.id DESC
-        """).fetchall()
+                WITH retry_test_keys AS (
+                    SELECT
+                        tr.project,
+                        LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
+                            AS framework_key,
+                        COALESCE(
+                            NULLIF(TRIM(res.test_id), ''),
+                            TRIM(res.name)
+                        ) AS test_key
+                    FROM test_runs tr
+                    JOIN test_results res
+                        ON tr.id = res.run_db_id
+                    GROUP BY
+                        tr.project,
+                        LOWER(TRIM(COALESCE(tr.framework, 'unknown'))),
+                        COALESCE(
+                            NULLIF(TRIM(res.test_id), ''),
+                            TRIM(res.name)
+                        )
+                    HAVING SUM(COALESCE(res.retry_count, 0)) > 0
+                )
+                SELECT
+                    tr.project,
+                    tr.run_id,
+                    tr.framework,
+                    tr.created_at,
+                    res.id AS result_id,
+                    res.test_id,
+                    res.name,
+                    res.status,
+                    res.duration_ms,
+                    res.retry_count,
+                    res.failure_category,
+                    res.rtm_test_case_key
+                FROM test_runs tr
+                JOIN test_results res
+                    ON tr.id = res.run_db_id
+                JOIN retry_test_keys eligible
+                    ON eligible.project = tr.project
+                    AND eligible.framework_key =
+                        LOWER(TRIM(COALESCE(tr.framework, 'unknown')))
+                    AND eligible.test_key = COALESCE(
+                        NULLIF(TRIM(res.test_id), ''),
+                        TRIM(res.name)
+                    )
+                ORDER BY
+                    tr.created_at DESC,
+                    tr.id DESC,
+                    res.id DESC
+            """).fetchall()
 
         retry_groups = {}
 
@@ -916,8 +805,8 @@ def get_failure_analytics():
 
             test_key = (
                 row["project"],
-                row["framework"],
-                row["test_id"] or row["name"]
+                (row["framework"] or "unknown").strip().lower(),
+                (row["test_id"] or row["name"] or "").strip()
             )
 
             if test_key not in retry_groups:
@@ -1717,7 +1606,7 @@ def get_flaky_test_trends(
             )
         ]
 
-        
+
         group["overall_trend"] = (
             valid_directions[-1]
             if valid_directions
@@ -1862,12 +1751,14 @@ def get_requirements(project: str | None = None):
     with get_connection() as conn:
 
         if project:
-            rows = conn.execute("""
-                SELECT *
-                FROM requirements
-                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
-                ORDER BY id DESC
-            """, (project,)).fetchall()
+           
+                rows = conn.execute("""
+                    SELECT *
+                    FROM requirements
+                    WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                    ORDER BY id DESC
+                """, (project,)).fetchall()
+
 
         else:
             rows = conn.execute("""
@@ -2078,8 +1969,11 @@ def create_requirement_test_case_mapping(
                 )
 
             # 3. Ensure both belong to the same project
-            if requirement["project"].strip().lower() != test_case["project"].strip().lower():
-                raise HTTPException(
+            requirement_project = requirement["project"].strip().lower().replace("-", "").replace(" ", "").replace("_", "")
+            test_case_project = test_case["project"].strip().lower().replace("-", "").replace(" ", "").replace("_", "")
+
+            if requirement_project != test_case_project:
+                    raise HTTPException(
                     status_code=400,
                     detail="Requirement and test case must belong to the same project."
                 )
@@ -2244,7 +2138,9 @@ def get_rtm_coverage(project: str | None = None):
 
         if project:
             requirement_query += """
-                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                WHERE LOWER(REPLACE(REPLACE(REPLACE(TRIM(project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             requirement_params.append(project)
 
@@ -2267,10 +2163,12 @@ def get_rtm_coverage(project: str | None = None):
             JOIN requirements r
                 ON r.id = ac.requirement_id
             LEFT JOIN requirement_test_case_map m
-                ON m.acceptance_criteria_id = ac.id
+            ON m.acceptance_criteria_id = ac.id
+            AND m.requirement_id = ac.requirement_id
             LEFT JOIN rtm_test_cases tc
                 ON tc.id = m.test_case_id
-                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(r.project))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+ = LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
             WHERE 1 = 1
         """
 
@@ -2302,7 +2200,9 @@ def get_rtm_coverage(project: str | None = None):
                     ON r.id = m.requirement_id
                 JOIN rtm_test_cases tc
                     ON tc.id = m.test_case_id
-                    AND LOWER(TRIM(tc.project)) = LOWER(TRIM(r.project))
+                    AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+ =
+ LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
                 WHERE m.acceptance_criteria_id IS NULL
             """
 
@@ -2310,7 +2210,9 @@ def get_rtm_coverage(project: str | None = None):
 
         if project:
             direct_mapping_query += """
-                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             direct_mapping_params.append(project)
 
@@ -2323,54 +2225,87 @@ def get_rtm_coverage(project: str | None = None):
             direct_mapping_params
         ).fetchall()
 
+       
         # 4. Fetch test case statistics
-        test_case_query = """
+        test_case_stats_query = """
             SELECT
                 COUNT(DISTINCT tc.id) AS total_test_cases,
                 COUNT(DISTINCT CASE
-                    WHEN m.test_case_id IS NOT NULL
+                    WHEN EXISTS (
+                        SELECT 1
+                        FROM requirement_test_case_map m
+                        JOIN requirements r
+                            ON r.id = m.requirement_id
+                        WHERE m.test_case_id = tc.id
+                         AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                        = LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
+                        AND (
+                            m.acceptance_criteria_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM acceptance_criteria ac
+                                WHERE ac.id = m.acceptance_criteria_id
+                                    AND ac.requirement_id = m.requirement_id
+                            )
+                        )
+                    )
                     THEN tc.id
                 END) AS mapped_test_cases
             FROM rtm_test_cases tc
-            LEFT JOIN requirement_test_case_map m
-                ON m.test_case_id = tc.id
             WHERE 1 = 1
         """
-        test_case_params = []
+
+        test_case_stats_params = []
 
         if project:
-            test_case_query += """
+            test_case_stats_query += """
                 AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
             """
-            test_case_params.append(project)
+            test_case_stats_params.append(project)
 
         test_case_stats = conn.execute(
-            test_case_query,
-            test_case_params
+            test_case_stats_query,
+            test_case_stats_params
         ).fetchone()
 
+
+        
         # 5. Fetch scenario type distribution
         scenario_query = """
-                SELECT
-                    tc.scenario_type,
-                    COUNT(DISTINCT tc.id) AS total_test_cases,
-                    COUNT(DISTINCT CASE
-                        WHEN r.id IS NOT NULL THEN tc.id
-                    END) AS mapped_test_cases
-                FROM rtm_test_cases tc
-                LEFT JOIN requirement_test_case_map m
-                    ON m.test_case_id = tc.id
-                LEFT JOIN requirements r
-                    ON r.id = m.requirement_id
-                    AND LOWER(TRIM(r.project)) = LOWER(TRIM(tc.project))
-                WHERE 1 = 1
-            """
+            SELECT
+                tc.scenario_type,
+                COUNT(DISTINCT tc.id) AS total_test_cases,
+                COUNT(DISTINCT CASE
+                    WHEN EXISTS (
+                        SELECT 1
+                        FROM requirement_test_case_map m
+                        JOIN requirements r
+                            ON r.id = m.requirement_id
+                        WHERE m.test_case_id = tc.id
+                         AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+    = LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
+                        AND (
+                            m.acceptance_criteria_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM acceptance_criteria ac
+                                WHERE ac.id = m.acceptance_criteria_id
+                                    AND ac.requirement_id = m.requirement_id
+                            )
+                        )
+                    )
+                    THEN tc.id
+                END) AS mapped_test_cases
+            FROM rtm_test_cases tc
+            WHERE 1 = 1
+        """
 
         scenario_params = []
 
         if project:
             scenario_query += """
-                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+    = LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             scenario_params.append(project)
 
@@ -2383,8 +2318,10 @@ def get_rtm_coverage(project: str | None = None):
             scenario_query,
             scenario_params
         ).fetchall()
-
+    
         # 6. Fetch unmapped test cases
+        # Only valid same-project mappings count as mapped.
+
         unmapped_query = """
             SELECT
                 tc.id,
@@ -2396,43 +2333,161 @@ def get_rtm_coverage(project: str | None = None):
             WHERE NOT EXISTS (
                 SELECT 1
                 FROM requirement_test_case_map m
+                JOIN requirements r
+                    ON r.id = m.requirement_id
                 WHERE m.test_case_id = tc.id
+                  AND LOWER(TRIM(r.project)) = LOWER(TRIM(tc.project))
+                  AND (
+                      m.acceptance_criteria_id IS NULL
+                      OR EXISTS (
+                          SELECT 1
+                          FROM acceptance_criteria ac
+                          WHERE ac.id = m.acceptance_criteria_id
+                            AND ac.requirement_id = m.requirement_id
+                      )
+                  )
             )
         """
+
         unmapped_params = []
 
         if project:
-                unmapped_query = """
-                    SELECT
-                        tc.id,
-                        tc.project,
-                        tc.test_case_key,
-                        tc.title,
-                        tc.scenario_type
-                    FROM rtm_test_cases tc
-                    WHERE NOT EXISTS (
-                        SELECT 1
-                        FROM requirement_test_case_map m
-                        JOIN requirements r
-                            ON r.id = m.requirement_id
-                        WHERE m.test_case_id = tc.id
-                        AND LOWER(TRIM(r.project)) = LOWER(TRIM(tc.project))
+            unmapped_query += """
+                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+            """
+            unmapped_params.append(project)
+
+        unmapped_query += " ORDER BY tc.id"
+
+        unmapped_rows = conn.execute(
+            unmapped_query,
+            unmapped_params
+        ).fetchall()
+
+            # 7. Fetch RTM mapping integrity metrics
+
+        # Invalid mappings:
+        # 1. Requirement does not exist
+        # 2. Test case does not exist
+        # 3. Requirement and test case belong to different projects
+        # 4. Acceptance criteria does not belong to the mapped requirement
+
+        invalid_mapping_query = """
+            SELECT COUNT(*) AS invalid_mapping_count
+            FROM requirement_test_case_map m
+            LEFT JOIN requirements r
+                ON r.id = m.requirement_id
+            LEFT JOIN rtm_test_cases tc
+                ON tc.id = m.test_case_id
+            LEFT JOIN acceptance_criteria ac
+                ON ac.id = m.acceptance_criteria_id
+            WHERE
+                r.id IS NULL
+                OR tc.id IS NULL
+                OR LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+   != LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                OR (
+                    m.acceptance_criteria_id IS NOT NULL
+                    AND (
+                        ac.id IS NULL
+                        OR ac.requirement_id != m.requirement_id
                     )
-                """
+                )
+        """
 
-                unmapped_params = []
+        invalid_mapping_params = []
 
-                if project:
-                    unmapped_query += """
-                        AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
-                    """
-                    unmapped_params.append(project)
+        if project:
+            invalid_mapping_query = """
+                SELECT COUNT(*) AS invalid_mapping_count
+                FROM requirement_test_case_map m
+                LEFT JOIN requirements r
+                    ON r.id = m.requirement_id
+                LEFT JOIN rtm_test_cases tc
+                    ON tc.id = m.test_case_id
+                LEFT JOIN acceptance_criteria ac
+                    ON ac.id = m.acceptance_criteria_id
+                WHERE (
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+                    = LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
+                    OR
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                    = LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
+                )
+                AND (
+                    r.id IS NULL
+                    OR tc.id IS NULL
+                   OR LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+   != LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                    OR (
+                        m.acceptance_criteria_id IS NOT NULL
+                        AND (
+                            ac.id IS NULL
+                            OR ac.requirement_id != m.requirement_id
+                        )
+                    )
+                )
+            """
+            invalid_mapping_params = [project, project]
 
-                unmapped_rows = conn.execute(
-                    unmapped_query,
-                    unmapped_params
-                ).fetchall()
+        invalid_mapping_result = conn.execute(
+            invalid_mapping_query,
+            invalid_mapping_params
+        ).fetchone()
 
+        invalid_mapping_count = (
+            invalid_mapping_result["invalid_mapping_count"] or 0
+        )
+
+        # Duplicate mappings:
+        # Same requirement, acceptance criterion and test case repeated.
+
+        duplicate_mapping_query = """
+            SELECT
+                COUNT(*) AS duplicate_groups,
+                COALESCE(SUM(mapping_count - 1), 0) AS duplicate_extra_rows
+            FROM (
+                SELECT COUNT(*) AS mapping_count
+                FROM requirement_test_case_map m
+                JOIN requirements r
+                    ON r.id = m.requirement_id
+                JOIN rtm_test_cases tc
+                    ON tc.id = m.test_case_id
+                WHERE 1 = 1
+        """
+
+        duplicate_mapping_params = []
+
+        if project:
+            duplicate_mapping_query += """
+                AND (
+                    LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+                    OR LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+                )
+            """
+            duplicate_mapping_params.extend([project, project])
+
+        duplicate_mapping_query += """
+                GROUP BY
+                    m.requirement_id,
+                    m.acceptance_criteria_id,
+                    m.test_case_id
+                HAVING COUNT(*) > 1
+            )
+        """
+
+        duplicate_mapping_result = conn.execute(
+            duplicate_mapping_query,
+            duplicate_mapping_params
+        ).fetchone()
+
+        duplicate_mapping_groups = (
+            duplicate_mapping_result["duplicate_groups"] or 0
+        )
+
+        duplicate_mapping_count = (
+            duplicate_mapping_result["duplicate_extra_rows"] or 0
+        )
     # 7. Organize acceptance criteria by requirement
     criteria_by_requirement = {}
 
@@ -2536,6 +2591,14 @@ def get_rtm_coverage(project: str | None = None):
 
     total_test_cases = test_case_stats["total_test_cases"] or 0
     mapped_test_cases = test_case_stats["mapped_test_cases"] or 0
+    test_case_coverage_percentage = (
+        round(
+            (mapped_test_cases / total_test_cases) * 100,
+            2
+        )
+        if total_test_cases > 0
+        else 0
+    )
 
     return {
         "project": project or "all_projects",
@@ -2552,12 +2615,21 @@ def get_rtm_coverage(project: str | None = None):
             )
         },
 
-        "test_case_summary": {
+         "test_case_summary": {
             "total_test_cases": total_test_cases,
             "mapped_test_cases": mapped_test_cases,
-            "unmapped_test_cases": len(unmapped_rows)
+            "unmapped_test_cases": len(unmapped_rows),
+            "coverage_percentage": test_case_coverage_percentage,
+            "coverage_formula": (
+                "Mapped test cases / Total test cases * 100"
+            )
         },
 
+        "mapping_integrity": {
+            "invalid_mapping_count": invalid_mapping_count,
+            "duplicate_mapping_groups": duplicate_mapping_groups,
+            "duplicate_mapping_count": duplicate_mapping_count
+        },
         "scenario_type_coverage": [
             {
                 "scenario_type": row["scenario_type"],
@@ -2593,7 +2665,9 @@ def get_rtm_gap_analysis(project: str | None = None):
 
         if project:
             requirement_query += """
-                AND LOWER(TRIM(project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             requirement_params.append(project)
 

@@ -46,7 +46,7 @@ normalized_run = adapter.normalize(
     }
 )
 
-payload = normalized_run.model_dump()
+payload = normalized_run.model_dump(mode="json")
 
 
 # Submit report to FastAPI

@@ -1,0 +1,110 @@
+{
+  "project": "Unified QA Platform",
+  "run_id": "PW-API-002",
+  "environment": "QA",
+  "report_format": "json",
+  "report": {
+    "suites": [
+      {
+        "title": "Login Tests",
+        "specs": [
+          {
+            "title": "Valid Login",
+            "id": "TC-001",
+            "tests": [
+              {
+                "projectName": "chromium",
+                "results": [
+                  {
+                    "status": "passed",
+                    "duration": 1200
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "title": "Invalid Login",
+            "id": "TC-002",
+            "tests": [
+              {
+                "projectName": "chromium",
+                "results": [
+                  {
+                    "status": "failed",
+                    "duration": 900,
+                    "errors": [
+                      {
+                        "message": "expect(page).toHaveTitle(expected) failed\nExpected: \"Expected title\"\nReceived: \"Actual title\"\nTimeout: 5000ms",
+                        "stack": "Sample stack trace",
+                        "location": {
+                          "file": "tests/login.spec.js",
+                          "line": 25,
+                          "column": 12
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "title": "Skipped Login",
+            "id": "TC-003",
+            "tests": [
+              {
+                "projectName": "chromium",
+                "results": [
+                  {
+                    "status": "skipped",
+                    "duration": 0
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "title": "Timeout Login",
+            "id": "TC-004",
+            "tests": [
+              {
+                "projectName": "chromium",
+                "results": [
+                  {
+                    "status": "timedOut",
+                    "duration": 30000,
+                    "error": {
+                      "message": "Test timeout exceeded"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "title": "Retry Login",
+            "id": "TC-005",
+            "tests": [
+              {
+                "projectName": "chromium",
+                "results": [
+                  {
+                    "status": "failed",
+                    "retry": 0,
+                    "duration": 800
+                  },
+                  {
+                    "status": "passed",
+                    "retry": 1,
+                    "duration": 1000
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

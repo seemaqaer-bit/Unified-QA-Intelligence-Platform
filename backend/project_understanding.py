@@ -25,7 +25,7 @@ def classify_component(manifest_path):
     return "project_component"
 
 
-def understand_project(project_path):
+def understand_project(project_path, scan_report=None):
     """
     Combine project scanning, dependency analysis,
     and service discovery into one project report.
@@ -36,7 +36,12 @@ def understand_project(project_path):
     if not root.is_dir():
         raise ValueError("Project path must be a directory.")
 
-    scan_report = scan_project(str(root))
+    if scan_report is None:
+        scan_report = scan_project(str(root))
+
+    if not isinstance(scan_report, dict):
+        raise ValueError("Scan report must be a dictionary.")
+
     dependency_report = analyze_dependencies(str(root))
     service_report = discover_services(scan_report, dependency_report)
     architecture_report = analyze_architecture(str(root))

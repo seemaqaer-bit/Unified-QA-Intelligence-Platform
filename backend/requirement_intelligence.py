@@ -27,11 +27,19 @@ AMBIGUOUS_TERMS = [
 
 
 def normalize_requirement(text):
-    """Normalize text for duplicate detection."""
-    text = text.lower().strip()
-    text = re.sub(r"[^\w\s]", "", text)
+    """Normalize text while preserving word boundaries."""
+    if not text:
+        return ""
+
+    text = str(text).lower().strip()
+
+    # Replace punctuation with spaces instead of deleting it.
+    text = re.sub(r"[^\w\s]", " ", text)
+
+    # Collapse repeated whitespace.
     text = re.sub(r"\s+", " ", text)
-    return text
+
+    return text.strip()
 
 
 def extract_requirements(requirement_text):
