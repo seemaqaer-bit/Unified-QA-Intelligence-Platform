@@ -1,0 +1,50 @@
+﻿Project: Practice Test Automation - Login
+Application: https://practicetestautomation.com/practice-test-login/
+Environment: Test
+
+Objective:
+Validate login functionality through non-destructive UI automation.
+
+REQ-LOGIN-001: Login Page Availability
+
+The application shall display the login page successfully.
+
+Acceptance Criteria:
+AC-001: Login page loads successfully.
+AC-002: Username field is visible.
+AC-003: Password field is visible.
+AC-004: Submit button is visible.
+
+REQ-LOGIN-002: Successful Login
+
+The application shall allow login using the valid practice credentials published on the demo website.
+
+Credentials must be supplied through environment variables at runtime.
+
+Acceptance Criteria:
+AC-005: Valid credentials allow successful login.
+AC-006: User is redirected to the expected success page.
+AC-007: A success indicator is visible.
+
+REQ-LOGIN-003: Invalid Username
+
+The application shall reject an invalid username.
+
+Acceptance Criteria:
+AC-008: Invalid username does not allow login.
+AC-009: Appropriate username error message is displayed.
+
+REQ-LOGIN-004: Invalid Password
+
+The application shall reject an invalid password.
+
+Acceptance Criteria:
+AC-010: Invalid password does not allow login.
+AC-011: Appropriate password error message is displayed.
+
+Safety:
+- Use only documented public practice credentials.
+- Never hardcode passwords in execution steps.
+- Do not perform security scanning or load testing.
+- Do not modify account data.
+- Stop if the website displays unexpected access restrictions.

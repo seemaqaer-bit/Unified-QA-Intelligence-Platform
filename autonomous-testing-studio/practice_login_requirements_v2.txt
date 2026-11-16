@@ -1,0 +1,30 @@
+﻿Requirement ID: REQ-LOGIN-001
+Title: Login Page Availability
+Description: The application should display the login page successfully.
+Acceptance Criteria:
+1. Login page loads successfully.
+2. Username field is visible.
+3. Password field is visible.
+4. Submit button is visible.
+
+Requirement ID: REQ-LOGIN-002
+Title: Successful Login
+Description: The application should allow login using valid practice credentials.
+Acceptance Criteria:
+1. Valid credentials allow successful login.
+2. User is redirected to the success page.
+3. Success indicator is visible.
+
+Requirement ID: REQ-LOGIN-003
+Title: Invalid Username
+Description: The application should reject an invalid username.
+Acceptance Criteria:
+1. Invalid username should not allow login.
+2. Appropriate username error message is displayed.
+
+Requirement ID: REQ-LOGIN-004
+Title: Invalid Password
+Description: The application should reject an invalid password.
+Acceptance Criteria:
+1. Invalid password should not allow login.
+2. Appropriate password error message is displayed.
