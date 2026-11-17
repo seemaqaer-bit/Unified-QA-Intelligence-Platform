@@ -395,6 +395,7 @@ def import_javascript_report(
         # 9. Store JavaScript execution metadata
         # -----------------------------------------
 
+        
         conn.execute(
             """
             INSERT INTO javascript_execution_metadata (
@@ -403,9 +404,12 @@ def import_javascript_report(
                 script_version,
                 report_path,
                 report_sha256,
-                engine
+                engine,
+                retry_count,
+                attempt_count,
+                flaky
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 execution_id,
@@ -414,8 +418,12 @@ def import_javascript_report(
                 str(stored_report_path),
                 report_hash,
                 "playwright-javascript",
+                int(result.get("retry_count", 0) or 0),
+                int(result.get("attempt_count", 1) or 1),
+                int(bool(result.get("flaky", False))),
             ),
         )
+
 
         # -----------------------------------------
         # 10. Commit all database records together

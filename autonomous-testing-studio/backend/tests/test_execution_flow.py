@@ -26,15 +26,18 @@ def test_approved_test_case_executes_and_persists_result(
         );
 
         CREATE TABLE javascript_execution_metadata (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                execution_id INTEGER NOT NULL UNIQUE,
-                script_id INTEGER NOT NULL,
-                script_version INTEGER NOT NULL,
-                report_path TEXT,
-                report_sha256 TEXT,
-                engine TEXT NOT NULL DEFAULT 'playwright-javascript',
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            execution_id INTEGER NOT NULL UNIQUE,
+            script_id INTEGER NOT NULL,
+            script_version INTEGER NOT NULL,
+            report_path TEXT,
+            report_sha256 TEXT,
+            engine TEXT NOT NULL DEFAULT 'playwright-javascript',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            attempt_count INTEGER NOT NULL DEFAULT 1,
+            flaky INTEGER NOT NULL DEFAULT 0
+        );
 
         CREATE TABLE extracted_requirements (
             id INTEGER PRIMARY KEY,
@@ -225,12 +228,18 @@ def test_approved_test_case_executes_and_persists_result(
         assert history_item["status"] == "passed"
         assert history_item["total_test_cases"] == 1
         assert history_item["passed_count"] == 1
+        assert history_item["retry_count"] == 0
+        assert history_item["attempt_count"] == 1
+        assert history_item["flaky"] is False
 
         assert details_response.status_code == 200, details_response.text
         details_data = details_response.json()
 
         assert details_data["execution"]["execution_id"] == 1
         assert details_data["execution"]["status"] == "passed"
+        assert details_data["execution"]["retry_count"] == 0
+        assert details_data["execution"]["attempt_count"] == 1
+        assert details_data["execution"]["flaky"] is False
         assert details_data["result_count"] == 1
 
         detail = details_data["results"][0]

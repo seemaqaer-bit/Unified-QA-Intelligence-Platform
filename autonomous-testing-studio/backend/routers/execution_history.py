@@ -60,6 +60,9 @@ def get_execution_history(
                 jem.script_id AS javascript_script_id,
                 jem.script_version AS javascript_script_version,
                 jem.report_sha256 AS imported_report_sha256,
+                COALESCE(jem.retry_count, 0) AS retry_count,
+                COALESCE(jem.attempt_count, 1) AS attempt_count,
+                COALESCE(jem.flaky, 0) AS flaky,
                 COUNT(xr.id) AS total_test_cases,
                 COALESCE(
                     SUM(CASE WHEN xr.status = 'passed' THEN 1 ELSE 0 END),
@@ -101,7 +104,11 @@ def get_execution_history(
             "limit": limit,
             "offset": offset,
             "executions": [
-                dict(row) for row in rows
+                {
+                    **dict(row),
+                    "flaky": bool(row["flaky"])
+                }
+                for row in rows
             ]
         }
 
@@ -134,8 +141,11 @@ def get_execution_details(
                     ELSE 'imported_report'
                 END AS execution_source,
                 jem.script_id AS javascript_script_id,
-                jem.script_version AS javascript_script_version,
-                jem.report_sha256 AS imported_report_sha256
+            jem.script_version AS javascript_script_version,
+            jem.report_sha256 AS imported_report_sha256,
+            COALESCE(jem.retry_count, 0) AS retry_count,
+            COALESCE(jem.attempt_count, 1) AS attempt_count,
+            COALESCE(jem.flaky, 0) AS flaky
             FROM test_executions te
             LEFT JOIN javascript_execution_metadata jem
                 ON jem.execution_id = te.id
@@ -187,7 +197,10 @@ def get_execution_details(
         ).fetchall()
 
         return {
-            "execution": dict(execution),
+            "execution": {
+                **dict(execution),
+                "flaky": bool(execution["flaky"])
+            },
             "result_count": len(rows),
             "results": [
                 dict(row) for row in rows
