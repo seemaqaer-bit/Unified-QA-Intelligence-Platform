@@ -1794,7 +1794,7 @@ h1 {
 }
 
 .execution-authorization button,
-.execution-readiness-details button {
+.execution-readiness-card button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1815,13 +1815,13 @@ h1 {
 }
 
 .execution-authorization button:hover:not(:disabled),
-.execution-readiness-details button:hover:not(:disabled) {
+.execution-readiness-card button:hover:not(:disabled) {
   background: #4338ca;
   border-color: #4338ca;
 }
 
 .execution-authorization button:disabled,
-.execution-readiness-details button:disabled {
+.execution-readiness-card button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -1877,17 +1877,17 @@ h1 {
   overflow-wrap: anywhere;
 }
 
-.execution-readiness-details .criterion-row {
+.execution-readiness-card .criterion-row {
   align-items: flex-start;
   flex-wrap: wrap;
   row-gap: 12px;
 }
 
-.execution-readiness-details .criterion-information {
+.execution-readiness-card .criterion-information {
   min-width: 220px;
 }
 
-.execution-readiness-details .coverage-status {
+.execution-readiness-card .coverage-status {
   flex-shrink: 0;
 }
 
@@ -1897,18 +1897,169 @@ h1 {
   }
 
   .execution-authorization button,
-  .execution-readiness-details button {
+  .execution-readiness-card button {
     max-width: 100%;
   }
 
-  .execution-readiness-details .criterion-information {
+  .execution-readiness-card .criterion-information {
     min-width: 0;
     width: 100%;
   }
 }
 /* Add spacing before the Execute Test Case button */
-.execution-readiness-details .criterion-information > button {
+.execution-readiness-card .criterion-information > button {
   display: block;
   margin-top: 16px;
   margin-bottom: 8px;
+}
+/* Dashboard analytics detail sections */
+.dashboard-trends-list,
+.dashboard-hotspots-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.dashboard-trend-row,
+.dashboard-hotspot-row {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #e5eaf2;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.dashboard-trend-heading,
+.dashboard-hotspot-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.dashboard-trend-heading strong,
+.dashboard-hotspot-heading strong {
+  color: #182230;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-trend-heading small,
+.dashboard-hotspot-row > small {
+  color: #64748b;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-trend-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dashboard-trend-counts span,
+.dashboard-hotspot-heading span {
+  padding: 5px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #fff;
+  color: #475569;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .dashboard-trend-row,
+  .dashboard-hotspot-row {
+    padding: 12px;
+  }
+
+  .dashboard-trend-counts {
+    gap: 6px;
+  }
+}
+/* Dashboard recent execution history */
+.dashboard-executions-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.dashboard-execution-row {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #e5eaf2;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.dashboard-execution-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dashboard-execution-heading > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.dashboard-execution-heading strong {
+  color: #182230;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-execution-heading small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.dashboard-execution-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  color: #64748b;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .dashboard-execution-row {
+    padding: 12px;
+  }
+
+  .dashboard-execution-metadata {
+    flex-direction: column;
+    gap: 6px;
+  }
+}
+/* Dashboard execution status badges */
+.execution-status-passed {
+  color: #087b50;
+  background: #e7f7ef;
+}
+
+.execution-status-failed {
+  color: #b42318;
+  background: #feeceb;
+}
+
+.execution-status-running {
+  color: #175cd3;
+  background: #eff8ff;
+}
+
+.execution-status-skipped,
+.execution-status-unknown {
+  color: #475467;
+  background: #f2f4f7;
 }

@@ -20,6 +20,17 @@ ASSERTION_ACTIONS = {
     "expect_url"
 }
 
+# Keep these limits aligned with playwright_runner.py.
+MAX_EXECUTION_STEPS = 25
+MAX_SELECTOR_LENGTH = 1000
+MAX_TEXT_LENGTH = 10000
+MAX_INPUT_VALUE_LENGTH = 10000
+MAX_NAVIGATION_PATH_LENGTH = 2048
+
+ENVIRONMENT_VARIABLE_PATTERN = re.compile(
+    r"[A-Z_][A-Z0-9_]*"
+)
+
 PLACEHOLDER_MARKERS = {
     "example.com",
     "example.org",
@@ -28,6 +39,11 @@ PLACEHOLDER_MARKERS = {
     "placeholder",
     "replace with"
 }
+
+SENSITIVE_SELECTOR_PATTERN = re.compile(
+    r"password|passwd|secret|token|api[_-]?key",
+    re.IGNORECASE
+)
 
 
 def parse_test_steps(raw_steps):
@@ -63,7 +79,9 @@ def assess_test_case_readiness(
     if (environment or "").lower() not in {"test", "staging"}:
         blockers.append({
             "code": "UNSUPPORTED_ENVIRONMENT",
-            "message": "Execution is restricted to test or staging environments."
+            "message": (
+                "Execution is restricted to test or staging environments."
+            )
         })
 
     # 3. Application URL validation
@@ -74,11 +92,23 @@ def assess_test_case_readiness(
         or not parsed_url.hostname
         or parsed_url.username
         or parsed_url.password
+        or (
+            parsed_url.scheme == "http"
+            and parsed_url.hostname not in {
+                "localhost",
+                "127.0.0.1",
+                "::1"
+            }
+        )
     ):
         blockers.append({
             "code": "INVALID_APPLICATION_URL",
-            "message": "A valid HTTP or HTTPS application URL is required."
+            "message": (
+                "HTTPS is required for remote test applications. "
+                "HTTP is allowed only for local testing."
+            )
         })
+
 
     # 4. Explicit authorization
     if authorization_confirmed is not True:
@@ -97,6 +127,14 @@ def assess_test_case_readiness(
             "message": "Test case has no structured execution steps."
         })
 
+    elif len(steps) > MAX_EXECUTION_STEPS:
+        blockers.append({
+            "code": "TOO_MANY_EXECUTION_STEPS",
+            "message": (
+                f"Maximum {MAX_EXECUTION_STEPS} execution steps are allowed."
+            )
+        })
+
     elif not all(isinstance(step, dict) for step in steps):
         blockers.append({
             "code": "UNSTRUCTURED_EXECUTION_STEPS",
@@ -109,37 +147,80 @@ def assess_test_case_readiness(
     else:
         for index, step in enumerate(steps, start=1):
 
-            action = step.get("action")
+            if not isinstance(action, str) or action not in SUPPORTED_ACTIONS:
+                raise ValueError(
+                f"Unsupported execution action at step {index}."
+            )
 
-            if action not in SUPPORTED_ACTIONS:
+            if not isinstance(action, str) or action not in SUPPORTED_ACTIONS:
                 blockers.append({
                     "code": "UNSUPPORTED_ACTION",
                     "step": index,
-                    "message": f"Unsupported execution action: {action}"
+                    "message": "Unsupported or invalid execution action."
                 })
                 continue
 
-            if action in {"fill", "click", "expect_visible", "expect_text"}:
-                if not isinstance(step.get("selector"), str) or not step["selector"].strip():
+            # Selector validation
+            selector = step.get("selector")
+            selector_valid = True
+
+            if action in {
+                "fill",
+                "click",
+                "expect_visible",
+                "expect_text"
+            }:
+                if not isinstance(selector, str) or not selector.strip():
+                    selector_valid = False
                     blockers.append({
                         "code": "MISSING_SELECTOR",
                         "step": index,
-                        "message": "This action requires an element selector."
+                        "message": (
+                            "This action requires an element selector."
+                        )
                     })
 
+                elif len(selector) > MAX_SELECTOR_LENGTH:
+                    selector_valid = False
+                    blockers.append({
+                        "code": "SELECTOR_TOO_LONG",
+                        "step": index,
+                        "message": (
+                            f"Selector cannot exceed "
+                            f"{MAX_SELECTOR_LENGTH} characters."
+                        )
+                    })
+
+            # Fill action validation
             if action == "fill":
 
                 value_env = step.get("value_env")
                 value = step.get("value")
 
                 if value_env:
-                    if not os.environ.get(value_env):
+
+                    if (
+                        not isinstance(value_env, str)
+                        or not ENVIRONMENT_VARIABLE_PATTERN.fullmatch(
+                            value_env
+                        )
+                    ):
+                        blockers.append({
+                            "code": "INVALID_RUNTIME_SECRET_REFERENCE",
+                            "step": index,
+                            "message": (
+                                "Runtime secret reference must be a valid "
+                                "environment variable name."
+                            )
+                        })
+
+                    elif not os.environ.get(value_env):
                         blockers.append({
                             "code": "MISSING_RUNTIME_SECRET",
                             "step": index,
                             "message": (
-                                f"Required environment variable "
-                                f"'{value_env}' is not configured."
+                                "A required runtime environment variable "
+                                "is not configured."
                             )
                         })
 
@@ -150,10 +231,19 @@ def assess_test_case_readiness(
                         "message": "Fill action requires an input value."
                     })
 
-                elif re.search(
-                    r"password|passwd|secret|token|api[_-]?key",
-                    str(step.get("selector", "")),
-                    re.IGNORECASE
+                elif len(str(value)) > MAX_INPUT_VALUE_LENGTH:
+                    blockers.append({
+                        "code": "INPUT_VALUE_TOO_LONG",
+                        "step": index,
+                        "message": (
+                            f"Input value cannot exceed "
+                            f"{MAX_INPUT_VALUE_LENGTH} characters."
+                        )
+                    })
+
+                elif (
+                    selector_valid
+                    and SENSITIVE_SELECTOR_PATTERN.search(selector)
                 ):
                     blockers.append({
                         "code": "SENSITIVE_VALUE_NOT_SECURE",
@@ -164,30 +254,85 @@ def assess_test_case_readiness(
                         )
                     })
 
+            # Expected text validation
             if action == "expect_text":
-                if not isinstance(step.get("text"), str) or not step["text"].strip():
+                expected_text = step.get("text")
+
+                if (
+                    not isinstance(expected_text, str)
+                    or not expected_text.strip()
+                ):
                     blockers.append({
                         "code": "MISSING_EXPECTED_TEXT",
                         "step": index,
-                        "message": "Text assertion requires expected text."
+                        "message": (
+                            "Text assertion requires expected text."
+                        )
                     })
 
+                elif len(expected_text) > MAX_TEXT_LENGTH:
+                    blockers.append({
+                        "code": "EXPECTED_TEXT_TOO_LONG",
+                        "step": index,
+                        "message": (
+                            f"Expected text cannot exceed "
+                            f"{MAX_TEXT_LENGTH} characters."
+                        )
+                    })
+
+            # Navigation and URL assertion validation
             if action in {"navigate", "expect_url"}:
-                if not isinstance(step.get("value"), str) or not step["value"].strip():
+                url_value = step.get("value")
+
+                if (
+                    not isinstance(url_value, str)
+                    or not url_value.strip()
+                ):
                     blockers.append({
                         "code": "MISSING_URL_VALUE",
                         "step": index,
-                        "message": "This action requires a URL or relative path."
+                        "message": (
+                            "This action requires a URL or relative path."
+                        )
                     })
 
+                elif len(url_value) > MAX_NAVIGATION_PATH_LENGTH:
+                    blockers.append({
+                        "code": "URL_VALUE_TOO_LONG",
+                        "step": index,
+                        "message": (
+                            f"URL value cannot exceed "
+                            f"{MAX_NAVIGATION_PATH_LENGTH} characters."
+                        )
+                    })
+
+                elif action == "navigate" and (
+                    not url_value.startswith("/")
+                    or url_value.startswith("//")
+                    or "\\" in url_value
+                ):
+                    blockers.append({
+                        "code": "INVALID_NAVIGATION_PATH",
+                        "step": index,
+                        "message": (
+                            "Navigation must use a safe relative path "
+                            "on the authorized application origin."
+                        )
+                    })
+
+        # At least one assertion is required
         if not any(
             isinstance(step, dict)
+            and isinstance(step.get("action"), str)
             and step.get("action") in ASSERTION_ACTIONS
             for step in steps
         ):
             blockers.append({
                 "code": "MISSING_ASSERTION",
-                "message": "At least one verifiable expected-result assertion is required."
+                "message": (
+                    "At least one verifiable expected-result assertion "
+                    "is required."
+                )
             })
 
     # 6. Test data validation

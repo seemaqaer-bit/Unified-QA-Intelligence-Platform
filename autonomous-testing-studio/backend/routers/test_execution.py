@@ -125,6 +125,7 @@ def execute_test_case(
             conn,
             project
         )
+        conn.commit()
 
         if authorization is None:
             raise HTTPException(

@@ -226,9 +226,10 @@ def validate_execution_request(
                 f"Execution step {index} must be an object."
             )
 
+
         action = step.get("action")
 
-        if action not in SUPPORTED_ACTIONS:
+        if not isinstance(action, str) or action not in SUPPORTED_ACTIONS:
             raise ValueError(
                 f"Unsupported execution action at step {index}."
             )

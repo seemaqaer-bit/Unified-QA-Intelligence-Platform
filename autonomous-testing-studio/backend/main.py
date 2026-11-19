@@ -1,5 +1,7 @@
 ﻿from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
+from backend.startup import initialize_application_database
 
 from backend.routers.projects import router as projects_router
 from backend.routers.documents import router as documents_router
@@ -16,11 +18,18 @@ from backend.routers.javascript_scripts import router as javascript_scripts_rout
 
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    initialize_application_database()
+    yield
+
 app = FastAPI(
     title="AI Autonomous Testing Studio",
     description="AI-powered requirement analysis and autonomous browser testing",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan
 )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173"],
@@ -59,3 +68,6 @@ def health_check():
         "status": "healthy",
         "service": "autonomous-testing-studio"
     }
+from backend.routers.dom_discovery import router as dom_discovery_router
+
+app.include_router(dom_discovery_router)

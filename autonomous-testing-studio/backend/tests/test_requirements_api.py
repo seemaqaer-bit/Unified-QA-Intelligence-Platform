@@ -1,4 +1,4 @@
-
+﻿
 import sqlite3
 import json
 from contextlib import contextmanager
@@ -376,7 +376,7 @@ def test_idless_requirement_preserves_criterion_keys(
         f"REQ-{requirements[0]['id']}-AC-002"
     )
 
-def test_linked_criterion_cannot_be_changed_by_reextraction(
+def test_linked_criterion_preserves_existing_test_case_link_on_reextraction(
     monkeypatch,
     isolated_db
 ):
@@ -2407,3 +2407,648 @@ def test_rtm_coverage_report_separates_generated_and_approved(
         item["criterion_key"]
         for item in data["acceptance_criteria_without_test_cases"]
     ] == ["AC-002"]
+@pytest.mark.parametrize(
+    ("error_type", "expected_status"),
+    [
+        (requirements_router.DocumentTooLargeError, 413),
+        (requirements_router.LLMConfigurationError, 500),
+        (requirements_router.LLMUnavailableError, 503),
+        (requirements_router.LLMResponseError, 502),
+        (requirements_router.RequirementNormalizationError, 422),
+    ],
+)
+def test_requirement_extraction_maps_normalization_errors(
+    monkeypatch,
+    isolated_db,
+    error_type,
+    expected_status,
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        requirements_router,
+        "get_connection",
+        test_connection,
+    )
+
+    def raise_extraction_error(_text):
+        raise error_type("Simulated extraction failure")
+
+    monkeypatch.setattr(
+        requirements_router,
+        "normalize_requirements",
+        raise_extraction_error,
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/projects/1/requirements/extract/1"
+        )
+
+    assert response.status_code == expected_status
+    assert response.json()["detail"] == "Simulated extraction failure"
+
+    conn = sqlite3.connect(isolated_db)
+    requirement_count = conn.execute(
+        "SELECT COUNT(*) FROM extracted_requirements"
+    ).fetchone()[0]
+    criterion_count = conn.execute(
+        "SELECT COUNT(*) FROM acceptance_criteria"
+    ).fetchone()[0]
+    conn.close()
+
+    assert requirement_count == 0
+    assert criterion_count == 0
+
+def test_requirement_extraction_returns_422_when_no_requirements_found(
+    monkeypatch,
+    isolated_db,
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        requirements_router,
+        "get_connection",
+        test_connection,
+    )
+
+    monkeypatch.setattr(
+        requirements_router,
+        "normalize_requirements",
+        lambda _text: {
+            "requirements": [],
+            "extraction_method": "ollama",
+            "warnings": [],
+        },
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/projects/1/requirements/extract/1"
+        )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "No requirements could be extracted from the document."
+    )
+
+    conn = sqlite3.connect(isolated_db)
+    count = conn.execute(
+        "SELECT COUNT(*) FROM extracted_requirements"
+    ).fetchone()[0]
+    conn.close()
+
+    assert count == 0
+
+
+@pytest.mark.parametrize(
+    ("project_id", "document_id"),
+    [
+        (1, 999),
+        (999, 1),
+    ],
+)
+def test_requirement_extraction_rejects_missing_or_foreign_document(
+    monkeypatch,
+    isolated_db,
+    project_id,
+    document_id,
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        requirements_router,
+        "get_connection",
+        test_connection,
+    )
+
+    normalizer_called = False
+
+    def unexpected_normalizer_call(_text):
+        nonlocal normalizer_called
+        normalizer_called = True
+        raise AssertionError("Normalizer must not run for an invalid document.")
+
+    monkeypatch.setattr(
+        requirements_router,
+        "normalize_requirements",
+        unexpected_normalizer_call,
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/projects/{project_id}/requirements/extract/{document_id}"
+        )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Document not found in this project"
+    assert normalizer_called is False
+
+def test_reextraction_rolls_back_earlier_requirement_updates_on_conflict(
+    monkeypatch,
+    isolated_db,
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        requirements_router,
+        "get_connection",
+        test_connection,
+    )
+
+    extraction = {
+        "requirements": [
+            {
+                "requirement_key": "REQ-001",
+                "title": "Original Login",
+                "description": "Original login description.",
+                "priority": "high",
+                "acceptance_criteria": [
+                    "Login accepts valid credentials."
+                ],
+            },
+            {
+                "requirement_key": "REQ-002",
+                "title": "Original Password Reset",
+                "description": "Original password reset description.",
+                "priority": "medium",
+                "acceptance_criteria": [
+                    "Password reset sends a verification email."
+                ],
+            },
+        ],
+        "extraction_method": "ollama",
+        "warnings": [],
+    }
+
+    monkeypatch.setattr(
+        requirements_router,
+        "normalize_requirements",
+        lambda _text: extraction,
+    )
+
+    with TestClient(app) as client:
+        first = client.post(
+            "/api/projects/1/requirements/extract/1"
+        )
+
+        assert first.status_code == 200
+
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+
+        second_requirement = conn.execute(
+            """
+            SELECT id
+            FROM extracted_requirements
+            WHERE requirement_key = 'REQ-002'
+            """
+        ).fetchone()
+
+        linked_criterion = conn.execute(
+            """
+            SELECT id
+            FROM acceptance_criteria
+            WHERE requirement_id = ?
+            """,
+            (second_requirement["id"],),
+        ).fetchone()
+
+        conn.execute(
+            """
+            INSERT INTO test_cases (
+                project_id,
+                requirement_id,
+                title,
+                acceptance_criterion_id
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                1,
+                second_requirement["id"],
+                "Verify password reset",
+                linked_criterion["id"],
+            ),
+        )
+
+        conn.commit()
+        conn.close()
+
+        # First requirement would be updated before the second
+        # requirement triggers the linked-criterion conflict.
+        extraction["requirements"][0]["title"] = "Modified Login"
+
+        extraction["requirements"][1]["acceptance_criteria"][0] = (
+            "Password reset sends an SMS verification code."
+        )
+
+        response = client.post(
+            "/api/projects/1/requirements/extract/1"
+        )
+
+    assert response.status_code == 409
+
+    conn = sqlite3.connect(isolated_db)
+    conn.row_factory = sqlite3.Row
+
+    first_requirement = conn.execute(
+        """
+        SELECT title, description
+        FROM extracted_requirements
+        WHERE requirement_key = 'REQ-001'
+        """
+    ).fetchone()
+
+    second_criterion = conn.execute(
+        """
+        SELECT description
+        FROM acceptance_criteria
+        WHERE id = ?
+        """,
+        (linked_criterion["id"],),
+    ).fetchone()
+
+    conn.close()
+
+    assert first_requirement["title"] == "Original Login"
+    assert first_requirement["description"] == "Original login description."
+    assert second_criterion["description"] == (
+        "Password reset sends a verification email."
+    )
+
+def test_generation_rolls_back_all_cases_when_later_case_fails(
+    monkeypatch,
+    isolated_db
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "get_connection",
+        test_connection
+    )
+
+    conn = sqlite3.connect(isolated_db)
+
+    cursor = conn.execute(
+        """
+        INSERT INTO extracted_requirements (
+            project_id, document_id, requirement_key,
+            title, description, priority, review_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            1, 1, "REQ-ATOMIC-001",
+            "User Login",
+            "Users can log in.",
+            "high",
+            "approved"
+        )
+    )
+
+    requirement_id = cursor.lastrowid
+
+    conn.execute(
+        """
+        INSERT INTO acceptance_criteria (
+            requirement_id, criterion_key, description
+        )
+        VALUES (?, ?, ?)
+        """,
+        (
+            requirement_id,
+            "REQ-ATOMIC-001-AC-001",
+            "Valid credentials allow login."
+        )
+    )
+
+    conn.commit()
+    conn.close()
+
+    generated_cases = [
+        {
+            "requirement_key": "REQ-ATOMIC-001",
+            "criterion_key": "REQ-ATOMIC-001-AC-001",
+            "title": "Verify successful login",
+            "test_type": "positive",
+            "priority": "high",
+            "preconditions": "User account exists.",
+            "test_steps": ["Open login page.", "Enter valid credentials."],
+            "test_data": "Valid test account",
+            "expected_result": "Login succeeds."
+        },
+        {
+            "requirement_key": "REQ-ATOMIC-001",
+            "criterion_key": "REQ-ATOMIC-001-AC-001",
+            # Intentionally missing title to trigger a processing failure.
+            "test_type": "positive",
+            "priority": "high",
+            "preconditions": "User account exists.",
+            "test_steps": ["Open login page."],
+            "test_data": "Valid test account",
+            "expected_result": "Login succeeds."
+        }
+    ]
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "generate_test_cases",
+        lambda requirement, criteria: generated_cases
+    )
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            f"/api/projects/1/test-cases/generate/{requirement_id}"
+        )
+
+    assert response.status_code == 500
+
+    conn = sqlite3.connect(isolated_db)
+
+    count = conn.execute(
+        """
+        SELECT COUNT(*)
+        FROM test_cases
+        WHERE project_id = 1 AND requirement_id = ?
+        """,
+        (requirement_id,)
+    ).fetchone()[0]
+
+    conn.close()
+
+    assert count == 0
+
+
+def test_generation_rejects_requirement_without_acceptance_criteria(
+    monkeypatch,
+    isolated_db
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "get_connection",
+        test_connection
+    )
+
+    conn = sqlite3.connect(isolated_db)
+
+    cursor = conn.execute(
+        """
+        INSERT INTO extracted_requirements (
+            project_id, document_id, requirement_key,
+            title, description, priority, review_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            1, 1, "REQ-NO-AC-001",
+            "User Login",
+            "Users can log in.",
+            "high",
+            "approved"
+        )
+    )
+
+    requirement_id = cursor.lastrowid
+
+    conn.commit()
+    conn.close()
+
+    generator_calls = []
+
+    def fake_generator(requirement, criteria):
+        generator_calls.append((requirement, criteria))
+        return []
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "generate_test_cases",
+        fake_generator
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/projects/1/test-cases/generate/{requirement_id}"
+        )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "No acceptance criteria found for this requirement."
+    )
+
+    assert generator_calls == []
+
+    conn = sqlite3.connect(isolated_db)
+
+    count = conn.execute(
+        """
+        SELECT COUNT(*)
+        FROM test_cases
+        WHERE requirement_id = ?
+        """,
+        (requirement_id,)
+    ).fetchone()[0]
+
+    conn.close()
+
+    assert count == 0
+
+
+def test_generation_does_not_insert_duplicate_cases_in_same_response(
+    monkeypatch,
+    isolated_db
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "get_connection",
+        test_connection
+    )
+
+    conn = sqlite3.connect(isolated_db)
+
+    cursor = conn.execute(
+        """
+        INSERT INTO extracted_requirements (
+            project_id, document_id, requirement_key,
+            title, description, priority, review_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            1, 1, "REQ-DUP-001",
+            "User Login",
+            "Users can log in.",
+            "high",
+            "approved"
+        )
+    )
+
+    requirement_id = cursor.lastrowid
+
+    conn.execute(
+        """
+        INSERT INTO acceptance_criteria (
+            requirement_id, criterion_key, description
+        )
+        VALUES (?, ?, ?)
+        """,
+        (
+            requirement_id,
+            "REQ-DUP-001-AC-001",
+            "Valid credentials allow login."
+        )
+    )
+
+    conn.commit()
+    conn.close()
+
+    duplicate_case = {
+        "requirement_key": "REQ-DUP-001",
+        "criterion_key": "REQ-DUP-001-AC-001",
+        "title": "Verify successful login",
+        "test_type": "positive",
+        "priority": "high",
+        "preconditions": "User account exists.",
+        "test_steps": ["Open login page.", "Enter valid credentials."],
+        "test_data": "Valid test account",
+        "expected_result": "Login succeeds."
+    }
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "generate_test_cases",
+        lambda requirement, criteria: [
+            duplicate_case,
+            duplicate_case.copy()
+        ]
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/projects/1/test-cases/generate/{requirement_id}"
+        )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["generated_count"] == 2
+    assert data["inserted_count"] == 1
+    assert data["updated_count"] == 1
+
+    conn = sqlite3.connect(isolated_db)
+
+    count = conn.execute(
+        """
+        SELECT COUNT(*)
+        FROM test_cases
+        WHERE requirement_id = ?
+          AND acceptance_criterion_id = (
+              SELECT id
+              FROM acceptance_criteria
+              WHERE requirement_id = ?
+          )
+          AND test_type = 'positive'
+        """,
+        (requirement_id, requirement_id)
+    ).fetchone()[0]
+
+    conn.close()
+
+    assert count == 1
+
+

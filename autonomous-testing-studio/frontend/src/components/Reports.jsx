@@ -1,8 +1,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import "./Reports.css";
+import { apiFetch } from "../services/apiClient";
 
-const API_URL = "http://127.0.0.1:8010";
+
 
 function formatDate(value) {
   if (!value) return "—";
@@ -29,7 +30,7 @@ function getErrorMessage(data, fallback) {
 }
 
 async function fetchJson(url) {
-  const response = await fetch(url);
+  const response = await apiFetch(url);
   const data = await response.json();
 
   if (!response.ok) {
@@ -143,7 +144,7 @@ function Reports({
 
       try {
         const data = await fetchJson(
-          `${API_URL}/api/projects/${encodeURIComponent(
+          `/api/projects/${encodeURIComponent(
             loadedProjectId
           )}/executions/?limit=100&offset=0`
         );
@@ -188,7 +189,7 @@ function Reports({
       setHealthReport(null);
 
       try {
-        const projectPath = `${API_URL}/api/projects/${encodeURIComponent(
+        const projectPath = `/api/projects/${encodeURIComponent(
           loadedProjectId
         )}/analytics`;
 
@@ -244,9 +245,9 @@ function Reports({
 
     try {
       const data = await fetchJson(
-        `${API_URL}/api/projects/${encodeURIComponent(
+        `/api/projects/${encodeURIComponent(
           loadedProjectId
-        )}/executions/${executionId}`
+        )}/executions/${encodeURIComponent(executionId)}`
       );
 
       setExecutionDetails(data);
@@ -277,7 +278,7 @@ function Reports({
         allExecutions.length < total
       ) {
         const data = await fetchJson(
-          `${API_URL}/api/projects/${encodeURIComponent(
+          `/api/projects/${encodeURIComponent(
             loadedProjectId
           )}/executions/?limit=100&offset=${offset}`
         );
@@ -548,8 +549,8 @@ async function exportHealthReportPdf() {
   setPdfExportMessage("");
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/projects/${encodeURIComponent(
+    const response = await apiFetch(
+      `/api/projects/${encodeURIComponent(
         loadedProjectId
       )}/analytics/health-report/pdf?days=${periodDays}`
     );

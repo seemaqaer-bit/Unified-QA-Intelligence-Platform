@@ -35,11 +35,13 @@ VALID_SCENARIO_TYPES = {
     "positive", "negative", "boundary", "api", "integration", "other"
 }
 
+
 REFERENCE_PATTERN = re.compile(
-    r"\b(?:BO|FR|NFR|BR|US)-\d+\b"
+    r"\b(?:BO|FR|NFR|BR|US)-\d+(?:-AC-\d+)?\b"
     r"|\b(?:UQA-TC|TCM|TFA|FGF|RCI|FTI|TDI|QID|INT|NFT)-\d+\b",
     re.IGNORECASE,
 )
+
 
 
 def _parse_json(value):
@@ -281,15 +283,18 @@ def _extract_references(traceability_row):
     return references
 
 
+
 def _create_traceability_mappings(conn, document_version_id):
     """
-    Create mappings only when both referenced items:
+    Create mappings only when referenced requirement and test case:
     - exist exactly once in this document version;
     - have already been imported;
-    - point to requirement and test-case RTM records.
+    - point to valid RTM records.
 
-    Range expressions are not expanded.
+    Explicit acceptance criteria references are resolved against
+    the imported requirement. Invalid or ambiguous references are skipped.
     """
+
     extracted_rows = conn.execute("""
         SELECT id, item_type, original_item_id
         FROM requirement_extracted_items
@@ -336,8 +341,29 @@ def _create_traceability_mappings(conn, document_version_id):
 
             if item["item_type"] == "test_case":
                 test_case_items.append(item)
+
             elif item["item_type"] in REQUIREMENT_TYPE_MAP:
                 requirement_items.append(item)
+
+        # Resolve explicit acceptance criteria reference separately.
+        raw_criterion_reference = (
+            trace_row["acceptance_criteria_reference"]
+        )
+
+        criterion_references = []
+
+        if raw_criterion_reference:
+            criterion_references = [
+                value.upper()
+                for value in REFERENCE_PATTERN.findall(
+                    str(raw_criterion_reference)
+                )
+            ]
+
+            # Multiple or unparseable explicit references are unsafe.
+            if len(criterion_references) != 1:
+                skipped_ambiguous += 1
+                continue
 
         for requirement_item in requirement_items:
             requirement_import = conn.execute("""
@@ -352,6 +378,30 @@ def _create_traceability_mappings(conn, document_version_id):
             ):
                 continue
 
+            requirement_id = requirement_import["destination_record_id"]
+
+            acceptance_criteria_id = None
+
+            # If an explicit criterion reference exists,
+            # it must belong to this requirement.
+            if criterion_references:
+                criterion_matches = conn.execute("""
+                    SELECT id
+                    FROM acceptance_criteria
+                    WHERE requirement_id = ?
+                      AND UPPER(criterion_key) = ?
+                """, (
+                    requirement_id,
+                    criterion_references[0],
+                )).fetchall()
+
+                if len(criterion_matches) != 1:
+                    if len(criterion_matches) > 1:
+                        skipped_ambiguous += 1
+                    continue
+
+                acceptance_criteria_id = criterion_matches[0]["id"]
+
             for test_item in test_case_items:
                 test_import = conn.execute("""
                     SELECT destination_record_id, destination_table
@@ -365,7 +415,6 @@ def _create_traceability_mappings(conn, document_version_id):
                 ):
                     continue
 
-                requirement_id = requirement_import["destination_record_id"]
                 test_case_id = test_import["destination_record_id"]
 
                 existing = conn.execute("""
@@ -373,8 +422,12 @@ def _create_traceability_mappings(conn, document_version_id):
                     FROM requirement_test_case_map
                     WHERE requirement_id = ?
                       AND test_case_id = ?
-                      AND acceptance_criteria_id IS NULL
-                """, (requirement_id, test_case_id)).fetchone()
+                      AND acceptance_criteria_id IS ?
+                """, (
+                    requirement_id,
+                    test_case_id,
+                    acceptance_criteria_id,
+                )).fetchone()
 
                 if existing:
                     continue
@@ -385,8 +438,12 @@ def _create_traceability_mappings(conn, document_version_id):
                         acceptance_criteria_id,
                         test_case_id
                     )
-                    VALUES (?, NULL, ?)
-                """, (requirement_id, test_case_id))
+                    VALUES (?, ?, ?)
+                """, (
+                    requirement_id,
+                    acceptance_criteria_id,
+                    test_case_id,
+                ))
 
                 created += 1
 
@@ -394,6 +451,7 @@ def _create_traceability_mappings(conn, document_version_id):
         "created": created,
         "skipped_ambiguous_references": skipped_ambiguous,
     }
+
 
 
 def import_approved_item(project_id, extracted_item_id, imported_by=None):

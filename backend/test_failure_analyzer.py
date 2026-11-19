@@ -114,4 +114,13 @@ def test_explicit_timeout_error_is_classified_as_timeout():
     )
 
     assert result["failure_category"] == "timeout"
-    
+def test_api_validation_assertion_extracts_expected_and_actual():
+    result = analyze_failure(
+        "Validation failed: expected Incorrect Expected Name, received Leanne Graham.",
+        framework="api",
+    )
+
+    assert result["failure_category"] == "assertion"
+    assert result["expected_value"] == "Incorrect Expected Name"
+    assert result["actual_value"] == "Leanne Graham"
+    assert result["confidence"] > 0   

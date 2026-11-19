@@ -527,7 +527,7 @@ class TestRequirementRTMImportService(unittest.TestCase):
             ).fetchone()
 
         self.assertIsNone(mapping["acceptance_criteria_id"])
-
+    
     def test_ambiguous_requirement_reference_is_not_mapped(self):
         first_requirement = self._add_item(
             "functional_requirement",
@@ -581,9 +581,87 @@ class TestRequirementRTMImportService(unittest.TestCase):
 
         self.assertEqual(self._count("requirement_test_case_map"), 0)
 
+    def test_explicit_acceptance_criteria_reference_creates_criterion_mapping(self):
+        requirement_item_id = self._add_item(
+            "user_story",
+            "US-020",
+            "User can save a profile",
+            fields={
+                "body": (
+                    "**Acceptance Criteria**\n"
+                    "- User can save the profile successfully.\n"
+                )
+            },
+            item_order=1,
+        )
+
+        test_case_item_id = self._add_item(
+            "test_case",
+            "UQA-TC-020",
+            "Verify profile save",
+            fields={"type": "functional"},
+            item_order=2,
+        )
+
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO requirement_document_traceability (
+                    document_version_id,
+                    row_data_json,
+                    requirement_reference,
+                    acceptance_criteria_reference,
+                    test_case_reference
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    self.version_id,
+                    json.dumps({
+                        "referenced_ids": [
+                            "US-020",
+                            "US-020-AC-01",
+                            "UQA-TC-020",
+                        ]
+                    }),
+                    "US-020",
+                    "US-020-AC-01",
+                    "UQA-TC-020",
+                ),
+            )
+            conn.commit()
+
+        service.import_approved_item(
+            self.project_id,
+            requirement_item_id,
+        )
+
+        service.import_approved_item(
+            self.project_id,
+            test_case_item_id,
+        )
+
+        with self._connection() as conn:
+            mapping = conn.execute(
+                """
+                SELECT
+                    m.requirement_id,
+                    m.acceptance_criteria_id,
+                    m.test_case_id,
+                    ac.criterion_key
+                FROM requirement_test_case_map m
+                LEFT JOIN acceptance_criteria ac
+                    ON ac.id = m.acceptance_criteria_id
+                """
+            ).fetchone()
+
+        self.assertIsNotNone(mapping)
+        self.assertIsNotNone(mapping["acceptance_criteria_id"])
+        self.assertEqual(
+            mapping["criterion_key"],
+            "US-020-AC-01",
+        )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
-
 

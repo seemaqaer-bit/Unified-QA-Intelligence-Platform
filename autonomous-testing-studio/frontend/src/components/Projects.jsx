@@ -1,7 +1,8 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { apiFetch } from "../services/apiClient";
 
-const API_URL = "http://127.0.0.1:8010";
+
 
 function Projects({
   view = "projects",
@@ -10,6 +11,8 @@ function Projects({
 }) {
   const [projects, setProjects] = useState([]);
   const [selectedProject, setSelectedProject] = useState(null);
+  const workspaceRequestRef = useRef(0);
+  const projectsRequestRef = useRef(0);
 
   const [documents, setDocuments] = useState([]);
   const [requirements, setRequirements] = useState([]);
@@ -32,6 +35,16 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
 
   const [selectedFile, setSelectedFile] = useState(null);
 
+  const fileInputRef = useRef(null);
+
+  const MAX_DOCUMENT_SIZE = 20 * 1024 * 1024;
+
+  const SUPPORTED_DOCUMENT_EXTENSIONS = [
+    ".pdf",
+    ".docx",
+    ".txt",
+  ];
+
   const [form, setForm] = useState({
     name: "",
     application_url: "",
@@ -39,64 +52,108 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
   });
 
   async function loadProjects() {
-    setLoading(true);
-    setError("");
+  const requestId = ++projectsRequestRef.current;
 
-    try {
-      const response = await fetch(`${API_URL}/api/projects/`);
+  setLoading(true);
+  setError("");
 
-      if (!response.ok) {
-        throw new Error("Unable to load projects.");
-      }
+  try {
+    const response = await apiFetch("/api/projects/");
 
-      const data = await response.json();
-      setProjects(data);
-    } catch (err) {
+    if (!response.ok) {
+      throw new Error("Unable to load projects.");
+    }
+
+    const data = await response.json();
+
+    if (requestId !== projectsRequestRef.current) {
+      return;
+    }
+
+    if (!Array.isArray(data)) {
+      throw new Error("Invalid project list response.");
+    }
+
+    setProjects(data);
+  } catch (err) {
+    if (requestId === projectsRequestRef.current) {
       setError(err.message || "Backend connection failed.");
-    } finally {
+    }
+  } finally {
+    if (requestId === projectsRequestRef.current) {
       setLoading(false);
     }
   }
+  }
 
-  async function loadWorkspace(project) {
-    setSelectedProject(project);
-        if (onProjectChange) {
-      onProjectChange(String(project.id));
+
+async function loadWorkspace(project) {
+  if (!project?.id) return;
+
+  const requestId = ++workspaceRequestRef.current;
+
+  setSelectedProject(project);
+
+  if (onProjectChange) {
+    onProjectChange(String(project.id));
+  }
+
+  setWorkspaceLoading(true);
+  setDocuments([]);
+  setRequirements([]);
+  setError("");
+  setSuccess("");
+
+  try {
+    const projectId = encodeURIComponent(project.id);
+
+    const [documentResponse, requirementResponse] = await Promise.all([
+      apiFetch(`/api/projects/${projectId}/documents/`),
+      apiFetch(`/api/projects/${projectId}/requirements/`),
+    ]);
+
+    if (requestId !== workspaceRequestRef.current) {
+      return;
     }
-    setWorkspaceLoading(true);
-    setDocuments([]);
-    setRequirements([]);
-    setError("");
-    setSuccess("");
 
-    try {
-      const [documentResponse, requirementResponse] = await Promise.all([
-        fetch(`${API_URL}/api/projects/${project.id}/documents/`),
-        fetch(`${API_URL}/api/projects/${project.id}/requirements/`),
-      ]);
+    if (!documentResponse.ok) {
+      throw new Error("Unable to load project documents.");
+    }
 
-      if (!documentResponse.ok) {
-        throw new Error("Unable to load project documents.");
-      }
+    if (!requirementResponse.ok) {
+      throw new Error("Unable to load project requirements.");
+    }
 
-      if (!requirementResponse.ok) {
-        throw new Error("Unable to load project requirements.");
-      }
+    const documentData = await documentResponse.json();
+    const requirementData = await requirementResponse.json();
 
-      const documentData = await documentResponse.json();
-      const requirementData = await requirementResponse.json();
+    if (requestId !== workspaceRequestRef.current) {
+      return;
+    }
 
-      setDocuments(documentData.documents || []);
-      setRequirements(requirementData.requirements || []);
-    } catch (err) {
+    setDocuments(documentData.documents || []);
+    setRequirements(requirementData.requirements || []);
+  } catch (err) {
+    if (requestId === workspaceRequestRef.current) {
       setError(err.message || "Unable to load project workspace.");
-    } finally {
+    }
+  } finally {
+    if (requestId === workspaceRequestRef.current) {
       setWorkspaceLoading(false);
     }
   }
+  }
+
 
   useEffect(() => {
     loadProjects();
+  }, []);
+
+  useEffect(() => {
+  return () => {
+    workspaceRequestRef.current += 1;
+    projectsRequestRef.current += 1;
+  };
   }, []);
 
   useEffect(() => {
@@ -142,7 +199,7 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
         environment: form.environment,
       };
 
-      const response = await fetch(`${API_URL}/api/projects/`, {
+      const response = await apiFetch(`/api/projects/`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -176,6 +233,43 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
     }
   }
 
+  function handleFileSelection(event) {
+  const file = event.target.files?.[0];
+
+  setError("");
+  setSuccess("");
+
+  if (!file) {
+    setSelectedFile(null);
+    return;
+  }
+
+  const extension = `.${file.name.split(".").pop().toLowerCase()}`;
+
+  if (!SUPPORTED_DOCUMENT_EXTENSIONS.includes(extension)) {
+    setSelectedFile(null);
+    event.target.value = "";
+    setError("Unsupported file format. Please select PDF, DOCX or TXT.");
+    return;
+  }
+
+  if (file.size === 0) {
+    setSelectedFile(null);
+    event.target.value = "";
+    setError("Empty documents cannot be uploaded.");
+    return;
+  }
+
+  if (file.size > MAX_DOCUMENT_SIZE) {
+    setSelectedFile(null);
+    event.target.value = "";
+    setError("Maximum document size is 20 MB.");
+    return;
+  }
+
+  setSelectedFile(file);
+  }
+
   async function handleUpload(event) {
     event.preventDefault();
 
@@ -192,8 +286,8 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
       const formData = new FormData();
       formData.append("file", selectedFile);
 
-      const response = await fetch(
-        `${API_URL}/api/projects/${selectedProject.id}/documents/upload`,
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(selectedProject.id)}/documents/upload`,
         {
           method: "POST",
           body: formData,
@@ -213,6 +307,10 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
       setSuccess(data.message || "Document uploaded successfully.");
       setSelectedFile(null);
 
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+
       await loadWorkspace(selectedProject);
     } catch (err) {
       setError(err.message || "Unable to upload document.");
@@ -229,8 +327,8 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
     setSuccess("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${selectedProject.id}/requirements/extract/${documentId}`,
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(selectedProject.id)}/requirements/extract/${encodeURIComponent(documentId)}`,
         {
           method: "POST",
         }
@@ -284,8 +382,8 @@ const [historyLoadingId, setHistoryLoadingId] = useState(null);
   setSuccess("");
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/projects/${selectedProject.id}/requirements/${requirementId}/review`,
+    const response = await apiFetch(
+      `/api/projects/${encodeURIComponent(selectedProject.id)}/requirements/${encodeURIComponent(requirementId)}/review`,
       {
         method: "POST",
         headers: {
@@ -339,8 +437,8 @@ async function handleReviewHistory(requirementId) {
   setError("");
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/projects/${selectedProject.id}/requirements/${requirementId}/review-history`
+    const response = await apiFetch(
+      `/api/projects/${encodeURIComponent(selectedProject.id)}/requirements/${encodeURIComponent(requirementId)}/review-history`
     );
 
     const data = await response.json();
@@ -528,8 +626,11 @@ async function handleReviewHistory(requirementId) {
                   <strong>
                     {requirements.reduce(
                       (total, item) =>
-                        total + item.acceptance_criteria.length,
-                      0
+                        total +
+                        (Array.isArray(item.acceptance_criteria)
+                          ? item.acceptance_criteria.length
+                          : 0),
+                          0
                     )}
                   </strong>
                 </div>
@@ -543,11 +644,10 @@ async function handleReviewHistory(requirementId) {
                   <label>
                     Select Document
                     <input
+                      ref={fileInputRef}
                       type="file"
                       accept=".pdf,.docx,.txt"
-                      onChange={(event) =>
-                        setSelectedFile(event.target.files?.[0] || null)
-                      }
+                      onChange={handleFileSelection}
                       required
                     />
                   </label>
@@ -626,19 +726,30 @@ async function handleReviewHistory(requirementId) {
                         <p>{requirement.description}</p>
 
                         <h5>
-                          Acceptance Criteria (
-                          {requirement.acceptance_criteria.length})
-                        </h5>
-                        
-                        <ol>
-                          {requirement.acceptance_criteria.map((criterion) => (
-                            <li key={criterion.id}>
-                              <strong>{criterion.criterion_key}:</strong>{" "}
-                              {criterion.description}
-                            </li>
-                          ))}
-                        </ol>
-                        {requirement.review_status === "pending" && (
+                            Acceptance Criteria (
+                            {Array.isArray(requirement.acceptance_criteria)
+                              ? requirement.acceptance_criteria.length
+                              : 0}
+                            )
+                          </h5>
+
+                          {Array.isArray(requirement.acceptance_criteria) &&
+                          requirement.acceptance_criteria.length > 0 ? (
+                            <ol>
+                              {requirement.acceptance_criteria.map((criterion) => (
+                                <li key={criterion.id}>
+                                  <strong>{criterion.criterion_key}:</strong>{" "}
+                                  {criterion.description}
+                                </li>
+                              ))}
+                            </ol>
+                          ) : (
+                            <p className="note">
+                              No acceptance criteria extracted for this requirement.
+                            </p>
+                          )}
+
+                          {requirement.review_status === "pending" && (
                         <div className="requirement-review-panel">
                             <h5>Requirement Review</h5>
 

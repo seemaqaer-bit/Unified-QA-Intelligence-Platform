@@ -1,6 +1,7 @@
 from failure_fingerprint import (
     generate_failure_fingerprint,
-    generate_cross_framework_fingerprint
+    generate_cross_framework_fingerprint,
+    normalize_error
 )
 
 
@@ -77,3 +78,57 @@ def test_existing_fingerprint_remains_framework_specific():
     )
 
     assert selenium["fingerprint"] != playwright["fingerprint"]
+def test_playwright_timeout_metadata_does_not_change_fingerprint():
+    first = normalize_error("""
+        Error: expect(page).toHaveTitle(expected) failed
+        Expected: "Dashboard"
+        Received: "Login"
+        timeout: 5000ms
+        Call log:
+        - expect.toHaveTitle with timeout 5000ms
+    """)
+
+    second = normalize_error("""
+        Error: expect(page).toHaveTitle(expected) failed
+        Expected: "Dashboard"
+        Received: "Login"
+        timeout: 10000ms
+        Call log:
+        - expect.toHaveTitle with timeout 10000ms
+    """)
+
+    assert first == second
+
+
+def test_playwright_html_details_do_not_change_fingerprint():
+    first = normalize_error("""
+        Assertion failed: expected Dashboard
+        Received Login
+        <html class="page-one">
+        <body>First page</body>
+        </html>
+    """)
+
+    second = normalize_error("""
+        Assertion failed: expected Dashboard
+        Received Login
+        <html class="page-two">
+        <body>Second page</body>
+        </html>
+    """)
+
+    assert first == second
+
+
+def test_different_expected_and_actual_values_remain_separate():
+    first = generate_cross_framework_fingerprint(
+        "assertion",
+        "Expected Dashboard but received Login"
+    )
+
+    second = generate_cross_framework_fingerprint(
+        "assertion",
+        "Expected Dashboard but received Home"
+    )
+
+    assert first["fingerprint"] != second["fingerprint"]

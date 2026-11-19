@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { apiFetch } from "../services/apiClient";
 
-const API_URL = "http://127.0.0.1:8010";
+
 
 function JavaScriptAutomation({ projectId, testCase }) {
   const [script, setScript] = useState(null);
@@ -23,8 +24,8 @@ function JavaScriptAutomation({ projectId, testCase }) {
   const approvedTestCase = testCase.review_status === "approved";
 
   const scriptUrl =
-    `${API_URL}/api/projects/${projectId}/test-cases/` +
-    `${testCase.id}/javascript-scripts/`;
+    `/api/projects/${encodeURIComponent(projectId)}/test-cases/` +
+    `${encodeURIComponent(testCase.id)}/javascript-scripts/`;
 
   async function loadScript() {
     if (!projectId || !approvedTestCase) return;
@@ -33,7 +34,7 @@ function JavaScriptAutomation({ projectId, testCase }) {
     setError("");
 
     try {
-      const response = await fetch(scriptUrl);
+      const response = await apiFetch(scriptUrl);
       const data = await response.json();
 
       if (response.status === 404) {
@@ -74,7 +75,7 @@ function JavaScriptAutomation({ projectId, testCase }) {
     setSuccess("");
 
     try {
-      const response = await fetch(scriptUrl, {
+      const response = await apiFetch(scriptUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -120,8 +121,8 @@ function JavaScriptAutomation({ projectId, testCase }) {
     setSuccess("");
 
     try {
-      const response = await fetch(
-        `${scriptUrl}${script.id}/review`,
+      const response = await apiFetch(
+        `${scriptUrl}${encodeURIComponent(script.id)}/review`,
         {
           method: "POST",
           headers: {
@@ -174,8 +175,8 @@ function JavaScriptAutomation({ projectId, testCase }) {
     setImportResult(null);
 
     try {
-      const response = await fetch(
-        `${scriptUrl}${script.id}/import-report`,
+      const response = await apiFetch(
+        `${scriptUrl}${encodeURIComponent(script.id)}/import-report`,
         {
           method: "POST",
           body: formData,

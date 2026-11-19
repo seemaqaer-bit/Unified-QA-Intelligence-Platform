@@ -491,6 +491,49 @@ button:disabled {
   }
 }
 /* Failure Analytics */
+/* Failure Analytics Filters */
+.analytics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+  padding: 18px;
+  margin-bottom: 20px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.analytics-filters .filter-group {
+  flex: 1 1 180px;
+  min-width: 160px;
+}
+
+.analytics-filters .filter-group select,
+.analytics-filters .filter-group input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 14px;
+}
+
+.analytics-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.analytics-filter-actions button {
+  padding: 10px 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  cursor: pointer;
+  font-weight: 600;
+}
 
 .analytics-section {
   margin: 30px 0;
@@ -742,6 +785,71 @@ button:disabled {
   background: #ef4444;
   border-radius: 10px;
 }
+
+
+.framework-progress-error {
+  background: #7c3aed;
+}
+
+.framework-progress-timeout {
+  background: #ea580c;
+}
+
+.framework-progress-flaky {
+  background: #0891b2;
+}
+
+.framework-progress-unknown {
+  background: #64748b;
+}
+
+.framework-comparison-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 12px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.framework-comparison-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: #64748b;
+}
+
+.framework-comparison-legend span:nth-child(1)::before {
+  background: #16a34a;
+}
+
+.framework-comparison-legend span:nth-child(2)::before {
+  background: #dc2626;
+}
+
+.framework-comparison-legend span:nth-child(3)::before {
+  background: #7c3aed;
+}
+
+.framework-comparison-legend span:nth-child(4)::before {
+  background: #ea580c;
+}
+
+.framework-comparison-legend span:nth-child(5)::before {
+  background: #d97706;
+}
+
+.framework-comparison-legend span:nth-child(6)::before {
+  background: #0891b2;
+}
+
+.framework-comparison-legend span:nth-child(7)::before {
+  background: #64748b;
+}
+
 
 .flaky-recommendation {
   margin-top: 16px;
@@ -1466,7 +1574,7 @@ button:disabled {
 
 .content-heading {
   margin: 0 0 20px;
-  color: #172b4d;
+  color: #02070e;
   font-size: 22px;
 }
 
@@ -2142,3 +2250,717 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================
+   PROFESSIONAL QA DASHBOARD - PHASE 1
+========================================= */
+
+:root {
+  --qa-bg: #f4f7fc;
+  --qa-surface: #ffffff;
+  --qa-border: #e5eaf2;
+  --qa-heading: #0955d5;
+  --qa-text: #475569;
+  --qa-muted: #718096;
+  --qa-primary: #315bea;
+  --qa-radius: 14px;
+  --qa-shadow: 0 4px 18px rgba(15, 23, 42, 0.045);
+}
+
+.app {
+  padding: 26px;
+  background: var(--qa-bg);
+  color: var(--qa-text);
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+}
+
+/* Main workspace */
+
+.workspace-layout {
+  align-items: stretch;
+  gap: 24px;
+}
+
+/* Sidebar */
+
+.sidebar {
+  width: 252px;
+  min-width: 252px;
+  padding: 20px 14px;
+  background: #172b4d;
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+.sidebar-title {
+  color: #ffffff;
+  border-bottom-color: rgba(255, 255, 255, 0.15);
+  font-size: 16px;
+  letter-spacing: 0.3px;
+}
+
+.sidebar-menu-button {
+  color: #dbe5f5;
+  border-radius: 9px;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.sidebar-menu-button:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: #ffffff;
+}
+
+.sidebar-menu-button.active {
+  background: #315bea;
+  color: #ffffff;
+}
+
+.sidebar-submenu {
+  padding-left: 10px;
+}
+
+.sidebar-submenu button {
+  color: #c3cee0;
+  border-radius: 8px;
+}
+
+.sidebar-submenu button:hover,
+.sidebar-submenu button.active {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-left: 3px solid #8eafff;
+}
+
+/* Main content heading */
+
+.content-heading {
+  margin-bottom: 24px;
+  color: var(--qa-heading);
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+}
+
+/* KPI cards */
+
+.summary-grid {
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.summary-card {
+  position: relative;
+  overflow: hidden;
+  padding: 22px;
+  background: var(--qa-surface);
+  border: 1px solid var(--qa-border);
+  border-radius: var(--qa-radius);
+  box-shadow: var(--qa-shadow);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.summary-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 9px 24px rgba(15, 23, 42, 0.09);
+}
+
+.summary-card h3 {
+  margin-bottom: 14px;
+  color: var(--qa-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.summary-card h2 {
+  color: var(--qa-heading);
+  font-size: 30px;
+  font-weight: 750;
+  letter-spacing: -0.7px;
+}
+
+/* Dashboard sections */
+
+.dashboard-health-section,
+.dashboard-framework-section,
+.dashboard-recent-runs-section,
+.dashboard-recent-failures-section,
+.dashboard-distribution-section,
+.dashboard-comparison-section,
+.dashboard-failure-intelligence,
+.dashboard-trend-section {
+  margin: 22px 0;
+  padding: 24px;
+  background: var(--qa-surface);
+  border: 1px solid var(--qa-border);
+  border-radius: var(--qa-radius);
+  box-shadow: var(--qa-shadow);
+}
+
+.dashboard-health-section h2,
+.dashboard-framework-section h2,
+.dashboard-recent-runs-section h2,
+.dashboard-recent-failures-section h2,
+.dashboard-distribution-section h2,
+.dashboard-comparison-section h2,
+.dashboard-failure-intelligence h2,
+.dashboard-trend-section h2 {
+  color: var(--qa-heading);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+}
+
+/* Tables */
+
+.table-container {
+  overflow-x: auto;
+  border: 1px solid var(--qa-border);
+  border-radius: 10px;
+}
+
+.runs-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #ffffff;
+}
+
+.runs-table th {
+  padding: 13px 14px;
+  background: #f3f6fb;
+  color: #52627a;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.runs-table td {
+  padding: 13px 14px;
+  border-bottom: 1px solid #edf0f5;
+  color: #334155;
+  font-size: 13px;
+}
+
+.runs-table tbody tr:hover {
+  background: #f8faff;
+}
+
+.runs-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Buttons */
+
+.refresh-button,
+.view-button {
+  border-radius: 8px;
+  background: var(--qa-primary);
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.refresh-button:hover,
+.view-button:hover {
+  background: #2448c7;
+  transform: translateY(-1px);
+}
+
+/* Responsive */
+
+@media (max-width: 900px) {
+  .sidebar {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 768px) {
+  .app {
+    padding: 14px;
+  }
+
+  .content-heading {
+    font-size: 21px;
+  }
+
+  .dashboard-health-section,
+  .dashboard-framework-section,
+  .dashboard-recent-runs-section,
+  .dashboard-recent-failures-section,
+  .dashboard-distribution-section,
+  .dashboard-comparison-section,
+  .dashboard-failure-intelligence,
+  .dashboard-trend-section {
+    padding: 16px;
+  }
+}
+
+/* =========================================
+   PHASE 2 - KPI CARD VISUAL ENHANCEMENT
+========================================= */
+
+.summary-card {
+  border-top: 3px solid #cbd5e1;
+  min-height: 125px;
+}
+
+.summary-card:nth-child(1) {
+  border-top-color: #64748b;
+}
+
+.summary-card:nth-child(2) {
+  border-top-color: #3b82f6;
+}
+
+.summary-card:nth-child(3) {
+  border-top-color: #16a34a;
+}
+
+.summary-card:nth-child(4) {
+  border-top-color: #dc2626;
+}
+
+.summary-card:nth-child(5) {
+  border-top-color: #d97706;
+}
+
+.summary-card:nth-child(6) {
+  border-top-color: #7c3aed;
+}
+
+/* Metric label refinement */
+
+.summary-card h3 {
+  text-transform: uppercase;
+  letter-spacing: 0.55px;
+  font-size: 11px;
+}
+
+/* Metric number refinement */
+
+.summary-card h2 {
+  font-size: 32px;
+  line-height: 1.2;
+}
+
+/* Better card spacing on smaller screens */
+
+@media (max-width: 768px) {
+  .summary-card {
+    min-height: 110px;
+    padding: 16px;
+  }
+
+  .summary-card h2 {
+    font-size: 26px;
+  }
+}
+
+/* =========================================
+   PHASE 3 - COMPACT DASHBOARD LAYOUT
+========================================= */
+
+.dashboard-health-section {
+  padding: 18px 22px;
+}
+
+.health-overview-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+
+.health-overview-header h2 {
+  margin: 0 0 8px;
+}
+
+.health-overview-header > div:first-child p {
+  margin: 0;
+  color: #64748b;
+}
+
+.health-overview-header .dashboard-health-status {
+  min-width: 240px;
+  margin: 0;
+}
+
+.dashboard-analytics-row,
+.dashboard-summary-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+  margin: 20px 0;
+}
+
+.dashboard-analytics-row > section,
+.dashboard-summary-row > section,
+.dashboard-summary-row > div {
+  min-width: 0;
+  margin: 0;
+}
+
+.dashboard-analytics-row > section {
+  height: 100%;
+}
+
+.dashboard-summary-row > section,
+.dashboard-summary-row > div {
+  height: 100%;
+}
+
+@media (max-width: 900px) {
+  .dashboard-analytics-row,
+  .dashboard-summary-row {
+    grid-template-columns: 1fr;
+  }
+
+  .health-overview-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .health-overview-header .dashboard-health-status {
+    width: 100%;
+  }
+}
+
+/* =========================================
+   PHASE 4 - PREMIUM DASHBOARD STYLING
+========================================= */
+
+/* Consistent dashboard cards */
+
+.summary-card,
+.dashboard-health-section,
+.dashboard-failure-intelligence,
+.dashboard-trend-section,
+.dashboard-distribution-section,
+.dashboard-framework-section,
+.dashboard-comparison-section,
+.dashboard-recent-runs-section,
+.dashboard-recent-failures-section {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+/* Smooth hover for KPI cards */
+
+.summary-card {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.summary-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+}
+
+/* Section heading refinement */
+
+.dashboard-health-section h2,
+.dashboard-failure-intelligence h2,
+.dashboard-trend-section h2,
+.dashboard-distribution-section h2,
+.dashboard-framework-section h2,
+.dashboard-comparison-section h2,
+.dashboard-recent-runs-section h2,
+.dashboard-recent-failures-section h2 {
+  color: #172554;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  margin-bottom: 16px;
+}
+
+/* Table container */
+
+.table-container {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow-x: auto;
+  background: #ffffff;
+}
+
+/* Table header */
+
+.table-container table thead th {
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  padding: 13px 14px;
+  white-space: nowrap;
+}
+
+/* Table body */
+
+.table-container table tbody td {
+  color: #475569;
+  font-size: 13px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+/* Table row hover */
+
+.table-container table tbody tr:hover {
+  background: #f8fafc;
+}
+
+/* Last row cleanup */
+
+.table-container table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Status text emphasis */
+
+.dashboard-health-status strong {
+  font-size: 20px;
+  font-weight: 750;
+}
+
+/* Buttons */
+
+.refresh-button,
+.view-button {
+  cursor: pointer;
+  border: none;
+  padding: 9px 15px;
+  font-size: 12px;
+}
+
+/* Responsive refinement */
+
+@media (max-width: 768px) {
+  .dashboard-analytics-row,
+  .dashboard-summary-row {
+    gap: 14px;
+    margin: 14px 0;
+  }
+
+  .dashboard-health-section,
+  .dashboard-failure-intelligence,
+  .dashboard-trend-section,
+  .dashboard-distribution-section,
+  .dashboard-framework-section,
+  .dashboard-comparison-section,
+  .dashboard-recent-runs-section,
+  .dashboard-recent-failures-section {
+    border-radius: 11px;
+  }
+}
+
+/* =========================================
+   PHASE 5 - COLLAPSIBLE DASHBOARD SECTIONS
+========================================= */
+
+.dashboard-collapsible {
+  width: 100%;
+}
+
+.dashboard-collapsible summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 17px;
+  font-weight: 700;
+  color: #172554;
+  padding: 4px 0;
+}
+
+.dashboard-collapsible summary::-webkit-details-marker {
+  display: none;
+}
+
+.dashboard-collapsible summary::after {
+  content: "+";
+  font-size: 22px;
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.dashboard-collapsible[open] summary::after {
+  content: "−";
+}
+
+.collapse-hint {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.dashboard-collapsible[open] summary {
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+/* Project Understanding - isolated styling */
+
+.project-understanding-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 20px;
+}
+
+.project-understanding-list span {
+  display: inline-block;
+  padding: 7px 12px;
+  border: 1px solid var(--border-color, #d1d5db);
+  border-radius: 6px;
+  background: var(--card-background, #f3f4f6);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.project-understanding-success {
+  margin: 15px 0;
+  padding: 12px 15px;
+  border: 1px solid #86c99a;
+  border-radius: 6px;
+  background: #effaf1;
+  color: #176b32;
+}
+
+.project-understanding-success p {
+  margin-bottom: 0;
+}
+
+.project-understanding-timestamp {
+  font-size: 13px;
+  color: #6b7280;
+  margin-bottom: 18px;
+}
+
+.project-understanding-service-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin: 12px 0;
+}
+
+.project-understanding-service-summary p {
+  margin: 0;
+}
+
+/* Cross-Framework Failure Intelligence */
+
+.failure-group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.unified-failure-badge {
+  padding: 6px 12px;
+  background: #ede9fe;
+  color: #5b21b6;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.framework-badge-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 16px;
+}
+
+.framework-badge {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.framework-selenium {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.framework-playwright {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.framework-api {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.framework-other {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.framework-distribution {
+  margin: 12px 0 18px;
+  padding: 12px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+.framework-count-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 4px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 13px;
+}
+
+.framework-count-row:last-child {
+  border-bottom: none;
+}
+
+.failure-fingerprint {
+  display: block;
+  padding: 9px;
+  margin: 6px 0;
+  background: #f1f5f9;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.failure-execution-details {
+  margin-top: 18px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 12px;
+}
+
+.failure-execution-details summary {
+  cursor: pointer;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.failure-execution-item {
+  padding: 12px;
+  margin: 10px 0;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+}
+
+.failure-execution-item h4 {
+  margin-top: 0;
+}
+

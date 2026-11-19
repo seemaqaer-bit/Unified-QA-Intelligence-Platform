@@ -1,24 +1,34 @@
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 const API_URL = "http://127.0.0.1:8000";
 
-function ProjectUnderstanding() {
+function ProjectUnderstanding({ selectedProject }) {
   const [projectPath, setProjectPath] = useState(
     "D:\\unified-qa-platform"
   );
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [lastAnalyzed, setLastAnalyzed] = useState(null);
+
+    useEffect(() => {
+    if (selectedProject?.root_path) {
+      setProjectPath(selectedProject.root_path);
+    }
+    }, [selectedProject]);
 
   const analyzeProject = async () => {
     if (!projectPath.trim()) {
       setError("Please enter a project path.");
+      setSuccess("");
       return;
     }
 
     setLoading(true);
     setError("");
+    setSuccess("");
     setReport(null);
 
     try {
@@ -43,7 +53,16 @@ function ProjectUnderstanding() {
         );
       }
 
+      if (!data.report) {
+        throw new Error("Analysis response did not contain a report.");
+      }
+
       setReport(data.report);
+      setSuccess(
+        data.message || "Project analysis completed successfully."
+      );
+      setLastAnalyzed(new Date());
+
     } catch (err) {
       setError(err.message || "Unable to connect to backend.");
     } finally {
@@ -56,6 +75,9 @@ function ProjectUnderstanding() {
   const summary = report?.project_summary;
   const architecture = report?.source_architecture_analysis;
   const services = report?.service_discovery;
+
+  const compatibleServices = services?.compatible_services || [];
+  const unavailableServices = services?.unavailable_services || [];
 
   return (
     <section className="project-understanding">
@@ -85,34 +107,48 @@ function ProjectUnderstanding() {
       </div>
 
       {error && (
-        <p className="project-understanding-error">
+        <p className="project-understanding-error" role="alert">
           {error}
+        </p>
+      )}
+
+      {success && (
+        <div className="project-understanding-success" role="status">
+          <strong>Analysis Successful</strong>
+          <p>{success}</p>
+        </div>
+      )}
+
+      {lastAnalyzed && report && (
+        <p className="project-understanding-timestamp">
+          Last analyzed: {lastAnalyzed.toLocaleString()}
         </p>
       )}
 
       {report && (
         <>
+
           <h3>Project Summary</h3>
 
           <div className="project-understanding-grid">
             <div className="summary-card">
               <h4>Project</h4>
-              <p>{summary?.name}</p>
+              <p>{summary?.name || "N/A"}</p>
             </div>
 
             <div className="summary-card">
               <h4>Scanned Files</h4>
-              <p>{summary?.scanned_file_count}</p>
+              <p>{summary?.scanned_file_count ?? 0}</p>
             </div>
 
             <div className="summary-card">
               <h4>Components</h4>
-              <p>{dependency?.component_count}</p>
+              <p>{dependency?.component_count ?? 0}</p>
             </div>
 
             <div className="summary-card">
               <h4>Detected Services</h4>
-              <p>{services?.compatible_service_count}</p>
+              <p>{services?.compatible_service_count ?? 0}</p>
             </div>
           </div>
 
@@ -184,6 +220,65 @@ function ProjectUnderstanding() {
             ))}
           </div>
 
+          <h3>Service Readiness</h3>
+
+          <div className="project-understanding-service-summary">
+            <p>
+              <strong>Compatible:</strong>{" "}
+              {services?.compatible_service_count ?? 0}
+            </p>
+            <p>
+              <strong>Unavailable:</strong>{" "}
+              {services?.unavailable_service_count ?? 0}
+            </p>
+            <p>
+              <strong>Ready:</strong>{" "}
+              {compatibleServices.filter(
+                (service) => service.availability_status === "ready"
+              ).length}
+            </p>
+            <p>
+              <strong>Development Required:</strong>{" "}
+              {compatibleServices.filter(
+                (service) =>
+                  service.availability_status === "development_required"
+              ).length}
+            </p>
+          </div>
+
+          <div className="project-understanding-table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Service</th>
+                  <th>Category</th>
+                  <th>Implementation</th>
+                  <th>Availability</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {compatibleServices.map((service) => (
+                  <tr key={service.id}>
+                    <td>{service.name}</td>
+                    <td>{service.category}</td>
+                    <td>{service.implementation_status}</td>
+                    <td>{service.availability_status}</td>
+                  </tr>
+                ))}
+
+                {unavailableServices.map((service) => (
+                  <tr key={service.id}>
+                    <td>{service.name}</td>
+                    <td>{service.category}</td>
+                    <td>{service.implementation_status}</td>
+                    <td>Unavailable</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
           <h3>Lockfile Findings</h3>
 
           {dependency?.lockfile_findings?.length > 0 ? (
@@ -198,6 +293,7 @@ function ProjectUnderstanding() {
           ) : (
             <p>No missing lockfiles detected.</p>
           )}
+
         </>
       )}
     </section>

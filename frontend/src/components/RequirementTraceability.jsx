@@ -53,6 +53,9 @@ function RequirementTraceability() {
   const [requirements, setRequirements] = useState([]);
   const [testCases, setTestCases] = useState([]);
   const [acceptanceCriteria, setAcceptanceCriteria] = useState([]);
+  const [gapAnalysis, setGapAnalysis] = useState(null);
+  const [gapAnalysisLoading, setGapAnalysisLoading] = useState(false);
+  const [gapAnalysisError, setGapAnalysisError] = useState("");
 
   // Requirement form
   const [showRequirementForm, setShowRequirementForm] = useState(false);
@@ -79,6 +82,15 @@ function RequirementTraceability() {
 
   // Requirement-Test Case Mapping
   const [mappings, setMappings] = useState([]);
+  const [selectedReviewMappingId, setSelectedReviewMappingId] = useState(null);
+  const [mappingReviewHistory, setMappingReviewHistory] = useState([]);
+  const [reviewDecision, setReviewDecision] = useState("confirmed");
+  const [reviewerName, setReviewerName] = useState("");
+  const [reviewerComments, setReviewerComments] = useState("");
+  const [loadingReviewHistory, setLoadingReviewHistory] = useState(false);
+  const [savingReview, setSavingReview] = useState(false);
+  const [reviewMessage, setReviewMessage] = useState("");
+  const [reviewError, setReviewError] = useState("");
   const [mappingRequirementId, setMappingRequirementId] = useState("");
   const [mappingAcceptanceCriteriaId, setMappingAcceptanceCriteriaId] =
     useState("");
@@ -186,6 +198,35 @@ function RequirementTraceability() {
     }
   }, []);
 
+    // Load RTM Gap Analysis
+  const loadGapAnalysis = useCallback(async () => {
+    setGapAnalysisLoading(true);
+    setGapAnalysisError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/rtm/gap-analysis?project=${encodeURIComponent(PROJECT)}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(data, "Unable to load RTM gap analysis.")
+        );
+      }
+      console.log("GAP ANALYSIS LIMITATIONS:", data.limitations);
+      console.log("GAP ANALYSIS DATA:", data);
+      setGapAnalysis(data);
+    } catch (error) {
+      setGapAnalysisError(
+        error.message || "Unable to load RTM gap analysis."
+      );
+    } finally {
+      setGapAnalysisLoading(false);
+    }
+  }, []);
+
   // Load Acceptance Criteria for the main AC section
   const loadAcceptanceCriteria = useCallback(async () => {
     if (!selectedRequirementId) {
@@ -234,8 +275,97 @@ function RequirementTraceability() {
   } catch (error) {
     setMappingMessage(error.message);
   }
-}, []);
+  }, []);
+    // Load review history for a selected RTM mapping
+  const loadMappingReviewHistory = useCallback(async (mappingId) => {
+    if (!mappingId) {
+      setMappingReviewHistory([]);
+      return;
+    }
 
+    setLoadingReviewHistory(true);
+    setReviewError("");
+    setReviewMessage("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/rtm-mapping-reviews/${mappingId}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(data, "Unable to load review history.")
+        );
+      }
+
+      setMappingReviewHistory(data.reviews || []);
+      setSelectedReviewMappingId(mappingId);
+    } catch (error) {
+      setReviewError(error.message);
+      setMappingReviewHistory([]);
+    } finally {
+      setLoadingReviewHistory(false);
+    }
+  }, []);
+
+
+  
+
+  // Submit a new RTM mapping review
+  const handleSubmitMappingReview = async (event) => {
+    event.preventDefault();
+
+    if (!selectedReviewMappingId) {
+      setReviewError("Please select an RTM mapping first.");
+      return;
+    }
+
+    if (!reviewerName.trim()) {
+      setReviewError("Reviewer name is required.");
+      return;
+    }
+
+    setSavingReview(true);
+    setReviewError("");
+    setReviewMessage("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/rtm-mapping-reviews/${selectedReviewMappingId}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            decision: reviewDecision,
+            reviewed_by: reviewerName.trim(),
+            reviewer_comments: reviewerComments.trim() || null,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(data, "Unable to save RTM mapping review.")
+        );
+      }
+
+      setReviewMessage("RTM mapping review saved successfully.");
+      setReviewerComments("");
+
+      await loadMappingReviewHistory(selectedReviewMappingId);
+    } catch (error) {
+      setReviewError(error.message);
+    } finally {
+      setSavingReview(false);
+    }
+  };
+  
   // Load Acceptance Criteria for the mapping section
   const loadMappingAcceptanceCriteria = useCallback(async () => {
     if (!mappingRequirementId) {
@@ -268,10 +398,12 @@ function RequirementTraceability() {
   }, [mappingRequirementId]);
 
   // Initial loading
+  // Initial loading
   useEffect(() => {
-    loadRTMData();
-    loadMappings();
-  }, [loadRTMData, loadMappings]);
+  loadRTMData();
+  loadMappings();
+  loadGapAnalysis();
+  }, [loadRTMData, loadMappings, loadGapAnalysis]);
 
   useEffect(() => {
     loadAcceptanceCriteria();
@@ -514,11 +646,53 @@ function RequirementTraceability() {
 
   const summary = coverage?.summary || {};
   const testCaseSummary = coverage?.test_case_summary || {};
+  const mappingIntegrity = coverage?.mapping_integrity || {};
 
   const coverageRequirements = Array.isArray(coverage?.requirements)
     ? coverage.requirements
     : [];
+  
+  const gapSummary = gapAnalysis?.summary || {};
 
+  const requirementGaps = Array.isArray(gapAnalysis?.requirement_gaps)
+    ? gapAnalysis.requirement_gaps
+    : [];
+
+  const acceptanceCriteriaGaps = Array.isArray(gapAnalysis?.acceptance_criteria_gaps)
+    ? gapAnalysis.acceptance_criteria_gaps
+    : [];
+
+  const scenarioGaps = Array.isArray(gapAnalysis?.scenario_gaps)
+    ? gapAnalysis.scenario_gaps
+    : [];
+
+  const suspiciousMappings = Array.isArray(gapAnalysis?.suspicious_mappings)
+    ? gapAnalysis.suspicious_mappings
+    : [];
+
+  const duplicateMappings = Array.isArray(gapAnalysis?.duplicate_mappings)
+    ? gapAnalysis.duplicate_mappings
+    : [];
+
+  const invalidMappings = Array.isArray(gapAnalysis?.invalid_mappings)
+    ? gapAnalysis.invalid_mappings
+    : [];
+
+  const recommendations = Array.isArray(gapAnalysis?.recommendations)
+    ? gapAnalysis.recommendations
+    : [];
+
+  const limitations = Array.isArray(gapAnalysis?.limitations)
+    ? gapAnalysis.limitations
+    : [];
+  const getRequirementLabel = (requirementId) => {
+  const requirement = requirements.find(
+    (item) =>
+      String(getRequirementId(item)) === String(requirementId)
+  );
+
+  return requirement?.requirement_key || `ID ${requirementId}`;
+  };
   const getStatusLabel = (status) => {
     if (status === "fully_covered") return "Fully Covered";
     if (status === "partially_covered") return "Partially Covered";
@@ -536,9 +710,346 @@ function RequirementTraceability() {
       integration: "Integration",
       other: "Other"
     };
-
-    return labels[scenario] || scenario || "Other";
+        return labels[scenario] || scenario;
   };
+    
+  const renderGapReport = () => (
+    <section className="rtm-gap-report">
+      <div className="rtm-gap-header">
+        <div>
+          <h3>RTM Gap Analysis Report</h3>
+          <p>
+            Review requirement traceability, acceptance criteria,
+            scenario recommendations and mapping integrity.
+          </p>
+        </div>
+
+        <span className="rtm-analysis-method">
+          {gapAnalysis?.analysis_method || "Rule based"}
+        </span>
+      </div>
+
+      {gapAnalysisLoading && (
+        <p className="rtm-gap-info">Loading gap analysis...</p>
+      )}
+
+      {gapAnalysisError && (
+        <div className="rtm-error">
+          {gapAnalysisError}
+          <button type="button" onClick={loadGapAnalysis}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {!gapAnalysisLoading && !gapAnalysisError && gapAnalysis && (
+        <>
+          <div className="rtm-gap-summary-grid">
+            <div className="rtm-gap-card">
+              <span>Traceability</span>
+              <strong>
+                {gapSummary.traceability_percentage ?? 0}%
+              </strong>
+            </div>
+
+            <div className="rtm-gap-card">
+              <span>Acceptance Criteria Coverage</span>
+              <strong>
+                {gapSummary.acceptance_criteria_coverage_percentage ?? 0}%
+              </strong>
+            </div>
+
+            <div className="rtm-gap-card">
+              <span>Requirement Gaps</span>
+              <strong>{requirementGaps.length}</strong>
+            </div>
+
+            <div className="rtm-gap-card">
+              <span>Acceptance Criteria Gaps</span>
+              <strong>{acceptanceCriteriaGaps.length}</strong>
+            </div>
+
+            <div className="rtm-gap-card">
+              <span>Scenario Recommendations</span>
+              <strong>{scenarioGaps.length}</strong>
+            </div>
+
+            <div className="rtm-gap-card">
+              <span>Suspicious Mappings</span>
+              <strong>{suspiciousMappings.length}</strong>
+            </div>
+
+            <div className="rtm-gap-card">
+              <span>Invalid Mappings</span>
+              <strong>{invalidMappings.length}</strong>
+            </div>
+
+            <div className="rtm-gap-card">
+              <span>Duplicate Mappings</span>
+              <strong>{duplicateMappings.length}</strong>
+            </div>
+          </div>
+
+          {/* Requirement Gaps */}
+          <div className="rtm-gap-panel">
+            <h4>Requirement Coverage Gaps</h4>
+
+            {requirementGaps.length === 0 ? (
+              <p className="rtm-gap-empty">
+                No requirement coverage gaps detected.
+              </p>
+            ) : (
+              <div className="rtm-gap-list">
+                {requirementGaps.map((item, index) => (
+                  <div
+                    className="rtm-gap-item"
+                    key={`${item.requirement_id}-${index}`}
+                  >
+                    <strong>{item.requirement_title}</strong>
+                    <span>
+                      Requirement: {getRequirementLabel(item.requirement_id)}
+                    </span>
+                    <span>
+                      Status: {getStatusLabel(item.coverage_status)}
+                    </span>
+                    <span>
+                      Acceptance Criteria:
+                      {" "}{item.covered_acceptance_criteria ?? 0}
+                      {" / "}{item.total_acceptance_criteria ?? 0}
+                    </span>
+                    <span>
+                      Uncovered Criteria:
+                      {" "}{item.uncovered_acceptance_criteria ?? 0}
+                    </span>
+                    <span>
+                      Mapped Test Cases: {item.mapped_test_cases ?? 0}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Acceptance Criteria Gaps */}
+          <div className="rtm-gap-panel">
+            <h4>Acceptance Criteria Gaps</h4>
+
+            {acceptanceCriteriaGaps.length === 0 ? (
+              <p className="rtm-gap-empty">
+                All acceptance criteria have valid mapped coverage.
+              </p>
+            ) : (
+              <div className="rtm-gap-list">
+                {acceptanceCriteriaGaps.map((item, index) => (
+                  <div
+                    className="rtm-gap-item"
+                    key={`${item.acceptance_criteria_id}-${index}`}
+                  >
+                    <strong>
+                      Acceptance Criteria #{item.acceptance_criteria_id}
+                    </strong>
+                    <span>
+                      Requirement: {getRequirementLabel(item.requirement_id)}
+                    </span>
+                    <p>{item.description || "No description available."}</p>
+                    <span>
+                      Status: {getStatusLabel(item.coverage_status)}
+                    </span>
+                    <p>{item.recommended_action}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Scenario Gaps */}
+          <div className="rtm-gap-panel">
+            <h4>Recommended Scenario Coverage</h4>
+            <p className="rtm-gap-description">
+              These are suggested test scenarios, not confirmed defects.
+            </p>
+
+            {scenarioGaps.length === 0 ? (
+              <p className="rtm-gap-empty">
+                No recommended scenario gaps detected.
+              </p>
+            ) : (
+              <div className="rtm-gap-list">
+                {scenarioGaps.map((item, index) => (
+                  <div
+                    className="rtm-gap-item"
+                    key={`${item.requirement_id}-${index}`}
+                  >
+                    <strong>{item.requirement_title}</strong>
+                   <span>
+                      Requirement: {getRequirementLabel(item.requirement_id)}
+                    </span>
+
+                    <div><span>
+                      Requirement: {getRequirementLabel(item.requirement_id)}
+                    </span>
+                      <b>Existing scenarios: </b>
+                      {(item.existing_scenarios || [])
+                        .map(getScenarioLabel)
+                        .join(", ") || "None"}
+                    </div>
+
+                    <div>
+                      <b>Recommended scenarios: </b>
+                      {(item.missing_scenarios || [])
+                        .map(getScenarioLabel)
+                        .join(", ") || "None"}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Suspicious Mappings */}
+          <div className="rtm-gap-panel">
+            <h4>Suspicious Mappings — Manual Review</h4>
+            <p className="rtm-gap-description">
+              Low keyword overlap is a review signal only. It does not
+              automatically mean that a mapping is incorrect.
+            </p>
+
+            {suspiciousMappings.length === 0 ? (
+              <p className="rtm-gap-empty">
+                No suspicious mappings detected.
+              </p>
+            ) : (
+              <div className="rtm-gap-list">
+                {suspiciousMappings.map((item, index) => (
+                  <div
+                    className="rtm-gap-item"
+                    key={`${item.requirement_id}-${item.test_case_id}-${index}`}
+                  >
+                    <strong>{item.requirement_title}</strong>
+                    <span>Requirement ID: {item.requirement_id}</span>
+                    <span>
+                      Acceptance Criteria ID: {item.acceptance_criteria_id}
+                    </span>
+                    <span>Test Case ID: {item.test_case_id}</span>
+                    <span>
+                      Test Case: {item.test_case_title || "Not available"}
+                    </span>
+                    <span>
+                      Keyword Overlap: {item.overlap_percentage ?? 0}%
+                    </span>
+                    <span>
+                      Common Keywords:{" "}
+                      {(item.common_keywords || []).join(", ") || "None"}
+                    </span>
+                    <p>{item.reason}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Invalid Mappings */}
+          <div className="rtm-gap-panel">
+            <h4>Invalid Mappings</h4>
+
+            {invalidMappings.length === 0 ? (
+              <p className="rtm-gap-empty">
+                No invalid mappings detected.
+              </p>
+            ) : (
+              <div className="rtm-gap-list">
+                {invalidMappings.map((item, index) => (
+                  <div
+                    className="rtm-gap-item"
+                    key={`${item.mapping_id}-${index}`}
+                  >
+                    <strong>Mapping ID: {item.mapping_id}</strong>
+                    <span>Requirement ID: {item.requirement_id}</span>
+                    <span>
+                      Acceptance Criteria ID: {item.acceptance_criteria_id}
+                    </span>
+                    <span>Test Case ID: {item.test_case_id}</span>
+                    <p>
+                      Errors: {(item.errors || []).join("; ")}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Duplicate Mappings */}
+          <div className="rtm-gap-panel">
+            <h4>Duplicate Mappings</h4>
+
+            {duplicateMappings.length === 0 ? (
+              <p className="rtm-gap-empty">
+                No duplicate mappings detected.
+              </p>
+            ) : (
+              <div className="rtm-gap-list">
+                {duplicateMappings.map((item, index) => (
+                  <div
+                    className="rtm-gap-item"
+                    key={`${item.mapping_id}-${index}`}
+                  >
+                    <strong>Mapping ID: {item.mapping_id}</strong>
+                    <span>Requirement ID: {item.requirement_id}</span>
+                    <span>
+                      Acceptance Criteria ID: {item.acceptance_criteria_id}
+                    </span>
+                    <span>Test Case ID: {item.test_case_id}</span>
+                    <span>Status: {item.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Recommendations */}
+          <div className="rtm-gap-panel">
+            <h4>QA Recommendations</h4>
+
+            {recommendations.map((item, index) => (
+              <div
+                className="rtm-gap-recommendation"
+                key={`${item.category}-${index}`}
+              >
+                <strong>
+                  {item.priority?.toUpperCase()} — {item.category}
+                </strong>
+                <p>{item.message}</p>
+                <span>{item.action}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Limitations */}
+          <details className="rtm-gap-limitations">
+            <summary>Analysis Method and Limitations</summary>
+            {limitations.length > 0 ? (
+              <ul>
+                {limitations.map((item, index) => {
+                  const message =
+                    typeof item === "string"
+                      ? item
+                      : item?.message || item?.description || "";
+
+                  return message.trim() ? (
+                    <li key={index}>{message}</li>
+                  ) : null;
+                })}
+              </ul>
+            ) : (
+              <p>No analysis limitations were returned.</p>
+            )}
+          </details>
+        </>
+      )}
+    </section>
+  );
+
+   
 
   return (
     <section className="rtm-section">
@@ -561,6 +1072,7 @@ function RequirementTraceability() {
             onClick={() => {
               loadRTMData();
               loadMappings();
+              loadGapAnalysis();
             }}
             disabled={loading}
           >
@@ -610,13 +1122,32 @@ function RequirementTraceability() {
           <span>Requirement Coverage</span>
           <strong>{summary.coverage_percentage ?? 0}%</strong>
         </div>
+        <div className="rtm-summary-card">
+          <span>Test Case Coverage</span>
+          <strong>{testCaseSummary.coverage_percentage ?? 0}%</strong>
+        </div>
+
+        <div className="rtm-summary-card">
+          <span>Invalid Mappings</span>
+          <strong>{mappingIntegrity.invalid_mapping_count ?? 0}</strong>
+        </div>
+
+        <div className="rtm-summary-card">
+          <span>Duplicate Mapping Groups</span>
+          <strong>{mappingIntegrity.duplicate_mapping_groups ?? 0}</strong>
+        </div>
+
+        <div className="rtm-summary-card">
+          <span>Duplicate Extra Rows</span>
+          <strong>{mappingIntegrity.duplicate_mapping_count ?? 0}</strong>
+        </div>
       </div>
 
       <p className="rtm-coverage-note">
         Coverage formula: Fully covered requirements / Total requirements ×
         100. Partially covered requirements are not counted as fully covered.
       </p>
-
+      {renderGapReport()}
       {/* Add Requirement */}
       {showRequirementForm && (
         <div className="rtm-card">
@@ -1123,6 +1654,7 @@ function RequirementTraceability() {
                   <th>Test Case Title</th>
                   <th>Scenario Type</th>
                   <th>Created At</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
 
@@ -1151,11 +1683,27 @@ function RequirementTraceability() {
                       </td>
 
                       <td>{item.created_at || "—"}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="rtm-secondary-btn"
+                          onClick={() => {
+                            setSelectedReviewMappingId(item.id);
+                            setReviewDecision("confirmed");
+                            setReviewMessage("");
+                            setReviewError("");
+                            loadMappingReviewHistory(item.id);
+                          }}
+                          disabled={loadingReviewHistory}
+                        >
+                          Review
+                        </button>
+                      </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan="6">
+                    <td colSpan="7">
                       No mappings found. Create your first mapping above.
                     </td>
                   </tr>
@@ -1164,6 +1712,188 @@ function RequirementTraceability() {
             </table>
           </div>
         </div>
+                  {/* RTM Mapping Review Panel */}
+          {selectedReviewMappingId && (
+            <div className="rtm-review-panel">
+              <div className="rtm-ac-header">
+                <div>
+                  <h4>RTM Mapping Review</h4>
+                  <p>
+                    Mapping ID: {selectedReviewMappingId}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  className="rtm-secondary-btn"
+                  onClick={() => {
+                    setSelectedReviewMappingId(null);
+                    setMappingReviewHistory([]);
+                    setReviewError("");
+                    setReviewMessage("");
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+
+              {(() => {
+                const selectedMapping = mappings.find(
+                  (item) => item.id === selectedReviewMappingId
+                );
+
+                return selectedMapping ? (
+                  <div className="rtm-review-mapping-info">
+                    <p>
+                      <strong>Requirement:</strong>{" "}
+                      {selectedMapping.requirement_key} —{" "}
+                      {selectedMapping.requirement_title}
+                    </p>
+                    <p>
+                      <strong>Test Case:</strong>{" "}
+                      {selectedMapping.test_case_key} —{" "}
+                      {selectedMapping.test_case_title}
+                    </p>
+                  </div>
+                ) : null;
+              })()}
+
+              <form
+                className="rtm-review-form"
+                onSubmit={handleSubmitMappingReview}
+              >
+                <h4>Submit Review</h4>
+
+                <label>Reviewer Name *</label>
+                <input
+                  type="text"
+                  value={reviewerName}
+                  onChange={(event) =>
+                    setReviewerName(event.target.value)
+                  }
+                  placeholder="Enter reviewer name"
+                  required
+                />
+
+                <label>Review Decision *</label>
+                <select
+                  value={reviewDecision}
+                  onChange={(event) =>
+                    setReviewDecision(event.target.value)
+                  }
+                >
+                  <option value="confirmed">Confirmed</option>
+                  <option value="needs_correction">
+                    Needs Correction
+                  </option>
+                </select>
+
+                <label>Reviewer Comments</label>
+                <textarea
+                  value={reviewerComments}
+                  onChange={(event) =>
+                    setReviewerComments(event.target.value)
+                  }
+                  placeholder="Enter review comments (optional)"
+                  rows="3"
+                />
+
+                {reviewError && (
+                  <p className="rtm-error">{reviewError}</p>
+                )}
+
+                {reviewMessage && (
+                  <p className="rtm-message">{reviewMessage}</p>
+                )}
+
+                <button
+                  type="submit"
+                  className="rtm-primary-btn"
+                  disabled={savingReview || loadingReviewHistory}
+                >
+                  {savingReview ? "Saving Review..." : "Submit Review"}
+                </button>
+              </form>
+
+              <div className="rtm-review-history">
+                <h4>Review History</h4>
+
+                {!loadingReviewHistory && mappingReviewHistory.length > 0 && (
+                  <div className="rtm-review-summary">
+                    <div className="rtm-review-summary-card">
+                      <span>Total Reviews</span>
+                      <strong>{mappingReviewHistory.length}</strong>
+                    </div>
+
+                    <div className="rtm-review-summary-card">
+                      <span>Confirmed</span>
+                      <strong>
+                        {mappingReviewHistory.filter(
+                          (review) => review.decision === "confirmed"
+                        ).length}
+                      </strong>
+                    </div>
+
+                    <div className="rtm-review-summary-card">
+                      <span>Needs Correction</span>
+                      <strong>
+                        {mappingReviewHistory.filter(
+                          (review) => review.decision === "needs_correction"
+                        ).length}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
+                {loadingReviewHistory ? (
+                  <p>Loading review history...</p>
+                ) : mappingReviewHistory.length === 0 ? (
+                  <p className="rtm-gap-empty">
+                    No review history available for this mapping.
+                  </p>
+                ) : (
+                  
+                mappingReviewHistory.map((review) => {
+                  const isConfirmed = review.decision === "confirmed";
+
+                  return (
+                    <div
+                      className={`rtm-review-item ${
+                        isConfirmed ? "confirmed" : "needs-correction"
+                      }`}
+                      key={review.review_id}
+                    >
+                      <span
+                        className={`rtm-review-badge ${
+                          isConfirmed ? "confirmed" : "needs-correction"
+                        }`}
+                      >
+                        {isConfirmed ? "Confirmed" : "Needs Correction"}
+                      </span>
+
+                      <p>
+                        <strong>Reviewer:</strong>{" "}
+                        {review.reviewed_by}
+                      </p>
+
+                      <p>
+                        <strong>Comments:</strong>{" "}
+                        {review.reviewer_comments || "No comments provided."}
+                      </p>
+
+                      <div className="rtm-review-meta">
+                        <span>
+                          Reviewed At: {review.reviewed_at}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+
+                )}
+              </div>
+            </div>
+            )}
       </div>
 
     </section>

@@ -56,6 +56,19 @@ def get_registered_projects():
         "projects": registry.list_projects()
     }
 
+@router.get("/{project_id}")
+def get_project_details(project_id: int):
+    project = registry.get_project(project_id)
+
+    if not project:
+        raise HTTPException(
+            status_code=404,
+            detail="Registered project not found."
+        )
+
+    return {
+        "project": project
+    }
 
 @router.post("/{project_id}/scan")
 def run_project_scan(project_id: int):

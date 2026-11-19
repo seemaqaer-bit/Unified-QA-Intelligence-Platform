@@ -4,7 +4,7 @@ import "./TestDataIntelligence.css";
 
 const API_URL = "http://127.0.0.1:8000";
 
-function TestDataIntelligence() {
+function TestDataIntelligence({ selectedProject }) {
   const [testData, setTestData] = useState(
     JSON.stringify(
       {
@@ -151,7 +151,15 @@ function TestDataIntelligence() {
 
   return (
     <section className="tdi-section">
-
+            {selectedProject && (
+            <div className="tdi-project-context">
+              <strong>Selected Project:</strong>{" "}
+              {selectedProject.name || selectedProject.project_name || "Project"}
+              <p>
+                <strong>Path:</strong> {selectedProject.root_path || "Not available"}
+              </p>
+            </div>
+          )}
       <div className="tdi-header">
         <div>
           <h2>Test Data Intelligence</h2>

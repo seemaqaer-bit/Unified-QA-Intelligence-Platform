@@ -40,17 +40,25 @@ from rtm_mapping_review_router import (
 from requirement_rtm_import_router import (
     router as requirement_rtm_import_router
 )
-
+from analysis_workspace_api import (
+    router as analysis_workspace_router
+)
+from analysis_findings_api import (
+    router as analysis_findings_router
+)
 
 app = FastAPI(title="Unified QA Intelligence Platform")
 app.include_router(project_understanding_router)
 app.include_router(project_registry_router)
 app.include_router(test_runs_router)
 app.include_router(project_workflow_router)
+app.include_router(analysis_workspace_router)
+app.include_router(analysis_findings_router)
 app.include_router(rtm_mapping_review_router)
 app.include_router(requirement_document_router)
 app.include_router(requirement_review_router)
 app.include_router(requirement_rtm_import_router)
+
 
 
 app.add_middleware(
@@ -459,7 +467,7 @@ def execute_api_automation(request: APIExecutionRequest):
     run_id = request.run_id or f"API-RUN-{uuid4().hex[:12]}"
 
     # Convert request model into engine configuration.
-    config = request.dict(exclude_none=True)
+    config = request.model_dump(exclude_none=True)
 
     config.pop("project", None)
     config.pop("environment", None)
@@ -1939,7 +1947,9 @@ def get_requirements(project: str | None = None):
                 rows = conn.execute("""
                     SELECT *
                     FROM requirements
-                    WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                    WHERE LOWER(REPLACE(REPLACE(REPLACE(TRIM(project), '-', ''), ' ', ''), '_', ''))
+                    =
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
                     ORDER BY id DESC
                 """, (project,)).fetchall()
 
@@ -2099,7 +2109,9 @@ def get_rtm_test_cases(project: str | None = None):
             rows = conn.execute("""
                 SELECT *
                 FROM rtm_test_cases
-                WHERE LOWER(TRIM(project)) = LOWER(TRIM(?))
+                WHERE LOWER(REPLACE(REPLACE(REPLACE(TRIM(project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
                 ORDER BY id DESC
             """, (project,)).fetchall()
 
@@ -2260,49 +2272,7 @@ def create_requirement_test_case_mapping(
         )
 
 
-@app.get("/api/rtm/mappings")
-def get_requirement_test_case_mappings(
-    requirement_id: int | None = None
-):
-    with get_connection() as conn:
 
-        query = """
-            SELECT
-                m.id,
-                m.requirement_id,
-                r.requirement_key,
-                r.title AS requirement_title,
-                m.acceptance_criteria_id,
-                ac.criterion_key,
-                m.test_case_id,
-                tc.test_case_key,
-                tc.title AS test_case_title,
-                tc.scenario_type,
-                m.created_at
-            FROM requirement_test_case_map m
-            JOIN requirements r
-                ON r.id = m.requirement_id
-            LEFT JOIN acceptance_criteria ac
-                ON ac.id = m.acceptance_criteria_id
-            JOIN rtm_test_cases tc
-                ON tc.id = m.test_case_id
-        """
-
-        if requirement_id is not None:
-            query += " WHERE m.requirement_id = ?"
-            rows = conn.execute(
-                query + " ORDER BY m.id DESC",
-                (requirement_id,)
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                query + " ORDER BY m.id DESC"
-            ).fetchall()
-
-    return {
-        "total_mappings": len(rows),
-        "mappings": [dict(row) for row in rows]
-    }
 
 # =====================================================
 # RTM MODULE - REQUIREMENT COVERAGE REPORT
@@ -2360,7 +2330,9 @@ def get_rtm_coverage(project: str | None = None):
 
         if project:
             criteria_query += """
-                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             criteria_params.append(project)
 
@@ -2376,25 +2348,25 @@ def get_rtm_coverage(project: str | None = None):
 
         # 3. Fetch requirement-level mappings
         direct_mapping_query = """
-                SELECT
-                    m.requirement_id,
-                    COUNT(DISTINCT tc.id) AS mapped_test_cases
-                FROM requirement_test_case_map m
-                JOIN requirements r
-                    ON r.id = m.requirement_id
-                JOIN rtm_test_cases tc
-                    ON tc.id = m.test_case_id
-                    AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
- =
- LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
-                WHERE m.acceptance_criteria_id IS NULL
-            """
+            SELECT
+                m.requirement_id,
+                COUNT(DISTINCT tc.id) AS mapped_test_cases
+            FROM requirement_test_case_map m
+            JOIN requirements r
+                ON r.id = m.requirement_id
+            JOIN rtm_test_cases tc
+                ON tc.id = m.test_case_id
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+            WHERE m.acceptance_criteria_id IS NULL
+        """
 
         direct_mapping_params = []
 
         if project:
             direct_mapping_query += """
-                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(project), '-', ''), ' ', ''), '_', ''))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
                 =
                 LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
@@ -2421,8 +2393,9 @@ def get_rtm_coverage(project: str | None = None):
                         JOIN requirements r
                             ON r.id = m.requirement_id
                         WHERE m.test_case_id = tc.id
-                         AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
-                        = LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
+                        AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                        =
+                        LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
                         AND (
                             m.acceptance_criteria_id IS NULL
                             OR EXISTS (
@@ -2443,10 +2416,11 @@ def get_rtm_coverage(project: str | None = None):
 
         if project:
             test_case_stats_query += """
-                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             test_case_stats_params.append(project)
-
         test_case_stats = conn.execute(
             test_case_stats_query,
             test_case_stats_params
@@ -2467,7 +2441,8 @@ def get_rtm_coverage(project: str | None = None):
                             ON r.id = m.requirement_id
                         WHERE m.test_case_id = tc.id
                          AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
-    = LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
+                            =
+                        LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
                         AND (
                             m.acceptance_criteria_id IS NULL
                             OR EXISTS (
@@ -2520,7 +2495,9 @@ def get_rtm_coverage(project: str | None = None):
                 JOIN requirements r
                     ON r.id = m.requirement_id
                 WHERE m.test_case_id = tc.id
-                  AND LOWER(TRIM(r.project)) = LOWER(TRIM(tc.project))
+                  AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+                    =
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
                   AND (
                       m.acceptance_criteria_id IS NULL
                       OR EXISTS (
@@ -2537,7 +2514,9 @@ def get_rtm_coverage(project: str | None = None):
 
         if project:
             unmapped_query += """
-                AND LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             unmapped_params.append(project)
 
@@ -2645,8 +2624,13 @@ def get_rtm_coverage(project: str | None = None):
         if project:
             duplicate_mapping_query += """
                 AND (
-                    LOWER(TRIM(r.project)) = LOWER(TRIM(?))
-                    OR LOWER(TRIM(tc.project)) = LOWER(TRIM(?))
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+                    =
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
+                    OR
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(tc.project), '-', ''), ' ', ''), '_', ''))
+                    =
+                    LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
                 )
             """
             duplicate_mapping_params.extend([project, project])
@@ -2877,7 +2861,9 @@ def get_rtm_gap_analysis(project: str | None = None):
 
         if project:
             criteria_query += """
-                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             criteria_params.append(project)
 
@@ -2908,7 +2894,9 @@ def get_rtm_gap_analysis(project: str | None = None):
 
         if project:
             test_case_query += """
-                AND LOWER(TRIM(project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             test_case_params.append(project)
 
@@ -2934,7 +2922,9 @@ def get_rtm_gap_analysis(project: str | None = None):
 
         if project:
             mapping_query += """
-                AND LOWER(TRIM(r.project)) = LOWER(TRIM(?))
+                AND LOWER(REPLACE(REPLACE(REPLACE(TRIM(r.project), '-', ''), ' ', ''), '_', ''))
+                =
+                LOWER(REPLACE(REPLACE(REPLACE(TRIM(?), '-', ''), ' ', ''), '_', ''))
             """
             mapping_params.append(project)
 

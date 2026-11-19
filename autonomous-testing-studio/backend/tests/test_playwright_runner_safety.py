@@ -208,6 +208,27 @@ def test_unsupported_action_rejected():
             10000,
         )
 
+@pytest.mark.parametrize(
+    "action",
+    [
+        ["click", "delete"],
+        {"unexpected": "value"},
+        None,
+        123,
+    ],
+)
+        
+def test_malformed_execution_action_rejected(action):
+    with pytest.raises(
+        ValueError,
+        match="Unsupported execution action",
+    ):
+        validate_execution_request(
+            "https://example.org",
+            [{"action": action}],
+            10000,
+        )
+
 
 def test_missing_selector_rejected():
     with pytest.raises(ValueError, match="Invalid selector"):

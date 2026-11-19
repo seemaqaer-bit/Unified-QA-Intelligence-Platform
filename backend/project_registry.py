@@ -113,6 +113,8 @@ def compare_project_scans(baseline_scan_id: int, target_scan_id: int):
         )
     }
 
+    compared_file_count = 0
+    excluded_file_count = 0
     if inventory_available:
 
         def make_inventory_map(items):

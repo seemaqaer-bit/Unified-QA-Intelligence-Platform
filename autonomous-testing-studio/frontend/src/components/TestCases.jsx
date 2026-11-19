@@ -1,8 +1,9 @@
 
 import { useEffect, useState } from "react";
 import JavaScriptAutomation from "./JavaScriptAutomation";
+import { apiFetch } from "../services/apiClient";
 
-const API_URL = "http://127.0.0.1:8010";
+
 
 function TestCases({
   projectId: globalProjectId,
@@ -55,7 +56,7 @@ function TestCases({
     setError("");
 
     try {
-      const response = await fetch(`${API_URL}/api/projects/`);
+      const response = await apiFetch(`/api/projects/`);
       const data = await response.json();
 
       if (!response.ok) {
@@ -82,8 +83,8 @@ function TestCases({
     setError("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${projectId}/requirements/`
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(projectId)}/requirements/`
       );
 
       const data = await response.json();
@@ -118,8 +119,8 @@ function TestCases({
         params.append("review_status", status);
       }
 
-      const response = await fetch(
-        `${API_URL}/api/projects/${projectId}/test-cases/?${params.toString()}`
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(projectId)}/test-cases/?${params.toString()}`
       );
 
       const data = await response.json();
@@ -149,8 +150,8 @@ function TestCases({
     setSuccess("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${selectedProject}/test-cases/generate/${selectedRequirement}`,
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(selectedProject)}/test-cases/generate/${encodeURIComponent(selectedRequirement)}`,
         { method: "POST" }
       );
 
@@ -188,8 +189,8 @@ function TestCases({
     setSuccess("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${selectedProject}/test-cases/${testCaseId}/review`,
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(selectedProject)}/test-cases/${encodeURIComponent(testCaseId)}/review`,
         {
           method: "POST",
           headers: {
@@ -228,8 +229,8 @@ function TestCases({
     setError("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${selectedProject}/test-cases/${testCaseId}/review-history`
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(selectedProject)}/test-cases/${encodeURIComponent(testCaseId)}/review-history`
       );
 
       const data = await response.json();

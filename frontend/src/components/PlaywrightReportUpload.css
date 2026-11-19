@@ -1,0 +1,119 @@
+.playwright-upload-section {
+  max-width: 850px;
+  margin: 24px auto;
+  padding: 24px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.playwright-upload-header {
+  margin-bottom: 24px;
+}
+
+.playwright-upload-header h2 {
+  margin: 0 0 8px;
+  color: #1e293b;
+}
+
+.playwright-upload-header p {
+  margin: 0;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.playwright-upload-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.playwright-upload-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.playwright-upload-field label {
+  font-weight: 600;
+  color: #334155;
+}
+
+.playwright-upload-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.playwright-upload-field input:focus {
+  outline: 2px solid #93c5fd;
+  border-color: #2563eb;
+}
+
+.playwright-upload-field small {
+  color: #64748b;
+}
+
+.playwright-upload-button {
+  align-self: flex-start;
+  padding: 11px 20px;
+  border: none;
+  border-radius: 6px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.playwright-upload-button:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.playwright-upload-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.playwright-upload-error,
+.playwright-upload-success {
+  padding: 14px 16px;
+  border-radius: 6px;
+  line-height: 1.5;
+}
+
+.playwright-upload-error {
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.playwright-upload-success {
+  color: #166534;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
+.playwright-upload-success h3 {
+  margin: 0 0 10px;
+}
+
+.playwright-upload-success p {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .playwright-upload-section {
+    margin: 12px;
+    padding: 16px;
+  }
+
+  .playwright-upload-button {
+    width: 100%;
+  }
+}

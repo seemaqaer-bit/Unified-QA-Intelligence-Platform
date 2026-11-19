@@ -9,8 +9,14 @@ import "./App.css";
 import TestDataIntelligence from "./components/TestDataIntelligence";
 import TestDataGenerator from "./components/TestDataGenerator";
 import RequirementTraceability from "./components/RequirementTraceability";
+import RequirementReview from "./components/RequirementReview";
 import ProjectRegistry from "./components/ProjectRegistry";
 import ProjectUnderstanding from "./components/ProjectUnderstanding";
+import GuidedAnalysisWorkspace from "./components/GuidedAnalysisWorkspace";
+import PlaywrightReportUpload from "./components/PlaywrightReportUpload";
+import RequirementImportHistory from "./components/RequirementImportHistory";
+import RequirementDocumentUpload from "./components/RequirementDocumentUpload";
+import APIAutomation from "./components/APIAutomation";
 
 const API_URL = "http://127.0.0.1:8000";
 
@@ -22,20 +28,30 @@ const NAVIGATION = [
       { id: "overview", title: "Overview" }
     ]
   },
-  {
-  id: "project-management",
-  title: "Project Management",
-  items: [
-    { id: "project-registry", title: "Project Registry" },
-    { id: "project-understanding", title: "Project Understanding" }
-  ]
+    {
+    id: "project-management",
+    title: "Project Management",
+    items: [
+      { id: "project-registry", title: "Project Registry" },
+      { id: "project-understanding", title: "Project Understanding" }
+    ]
   },
   {
-    id: "test-management",
-    title: "Test Management",
+    id: "guided-analysis",
+    title: "Guided Analysis",
     items: [
-      { id: "requirement-traceability", title: "Requirement Traceability" }
+      { id: "analysis-workspace", title: "Analysis Workspace" }
     ]
+  },
+  {
+  id: "test-management",
+  title: "Test Management",
+  items: [
+    { id: "requirement-document-upload", title: "Requirement Document Upload" },
+    { id: "requirement-traceability", title: "Requirement Traceability" },
+    { id: "requirement-review", title: "Requirement Review & Approval" },
+    { id: "requirement-import-history", title: "RTM Import History" }
+  ]
   },
   {
     id: "test-data",
@@ -46,12 +62,15 @@ const NAVIGATION = [
     ]
   },
   {
-    id: "execution",
-    title: "Execution",
-    items: [
-      { id: "recent-runs", title: "Recent Test Runs" },
-      { id: "test-details", title: "Test Details" }
-    ]
+  id: "execution",
+  title: "Execution",
+  items: [
+    { id: "api-automation", title: "API Automation" },
+    { id: "import-playwright-report", title: "Import Playwright Report" },
+    { id: "recent-runs", title: "Recent Test Runs" },
+    { id: "test-details", title: "Test Details" }
+    
+  ]
   },
   {
     id: "failure-intelligence",
@@ -105,6 +124,54 @@ function getNumber(...values) {
   }
   return 0;
 }
+// Centralized execution status normalization
+function normalizeExecutionCounts(run) {
+  const totalTests = getNumber(
+    run.total_tests,
+    run.total
+  );
+
+  const error = getNumber(run.error, run.error_tests);
+  const timedOut = getNumber(run.timed_out, run.timed_out_tests);
+
+  const combinedFailed = getNumber(
+    run.failed_total,
+    run.failed,
+    run.failed_tests
+  );
+
+  const failed =
+    run.failed_only !== undefined && run.failed_only !== null
+      ? getNumber(run.failed_only)
+      : Math.max(0, combinedFailed - error - timedOut);
+
+  const counts = {
+    totalTests,
+    passed: getNumber(run.passed, run.passed_tests),
+    failed,
+    error,
+    timedOut,
+    skipped: getNumber(run.skipped, run.skipped_tests),
+    flaky: getNumber(run.flaky, run.flaky_tests),
+    unknown: getNumber(run.unknown, run.unknown_tests)
+  };
+
+  const statusTotal =
+    counts.passed +
+    counts.failed +
+    counts.error +
+    counts.timedOut +
+    counts.skipped +
+    counts.flaky +
+    counts.unknown;
+
+  return {
+    ...counts,
+    statusTotal,
+    difference: totalTests - statusTotal,
+    isReconciled: totalTests === statusTotal
+  };
+}
 
 function getRunId(run) {
   return run.run_id ?? run.id ?? "";
@@ -117,6 +184,23 @@ function getProject(run) {
 function getFramework(run) {
   return String(run.framework ?? "unknown").toLowerCase();
 }
+
+
+function formatFramework(framework) {
+  const normalized = String(framework ?? "unknown")
+    .trim()
+    .toLowerCase();
+
+  const labels = {
+    playwright: "Playwright",
+    selenium: "Selenium",
+    api: "API",
+    unknown: "Unknown"
+  };
+
+  return labels[normalized] || normalized.toUpperCase();
+}
+
 
 function isFailureStatus(status) {
   return [
@@ -325,7 +409,11 @@ function analyzeFailure(test) {
 // Merge backend analysis with local fallback analysis
 function buildFailureAnalysis(test, backendAnalysis) {
   const localAnalysis = analyzeFailure(test);
-  const backend = backendAnalysis || {};
+
+  const backend =
+    test.failure_analysis ||
+    backendAnalysis ||
+    {};
 
   return {
     ...localAnalysis,
@@ -443,6 +531,20 @@ function App() {
     useState("");
 
   // Failure analytics
+  const [analyticsProjectFilter, setAnalyticsProjectFilter] =
+    useState("all");
+
+  const [analyticsFrameworkFilter, setAnalyticsFrameworkFilter] =
+    useState("all");
+
+  const [analyticsStartDate, setAnalyticsStartDate] =
+    useState("");
+
+  const [analyticsEndDate, setAnalyticsEndDate] =
+    useState("");
+
+  const [appliedAnalyticsFilters, setAppliedAnalyticsFilters] =
+    useState({});
   const [failureAnalytics, setFailureAnalytics] = useState(null);
 
   const [failureAnalyticsLoading, setFailureAnalyticsLoading] =
@@ -473,6 +575,7 @@ const [correlationLoading, setCorrelationLoading] = useState(true);
 const [correlationError, setCorrelationError] = useState("");
 
  // Flaky Test Filters - Persistent State
+
 const [flakyProjectFilter, setFlakyProjectFilter] = useState(() => {
   return localStorage.getItem("qa_flaky_project_filter") || "all";
 });
@@ -481,6 +584,13 @@ const [flakyFrameworkFilter, setFlakyFrameworkFilter] = useState(() => {
   return localStorage.getItem("qa_flaky_framework_filter") || "all";
 });
 
+// Root Cause Intelligence Filters
+const [rootCauseProjectFilter, setRootCauseProjectFilter] =
+  useState("all");
+
+const [rootCauseFrameworkFilter, setRootCauseFrameworkFilter] =
+  useState("all");
+
 // Dashboard refresh timestamp
 const [lastUpdated, setLastUpdated] = useState(null);
 
@@ -488,6 +598,7 @@ const [lastUpdated, setLastUpdated] = useState(null);
 const [activeMenu, setActiveMenu] = useState("dashboard");
 const [activeSubMenu, setActiveSubMenu] = useState("overview");
 const [expandedMenu, setExpandedMenu] = useState("dashboard");
+const [activeAnalysisProject, setActiveAnalysisProject] = useState(null);
 const handleMenuClick = (menu) => {
   const isExpanded = expandedMenu === menu.id;
 
@@ -516,14 +627,6 @@ const handleSubMenuClick = (menuId, itemId) => {
   setExpandedMenu(menuId);
 };
 
-
-// Persist flaky filters
-useEffect(() => {
-  localStorage.setItem(
-    "qa_flaky_project_filter",
-    flakyProjectFilter
-  );
-}, [flakyProjectFilter]);
 
 // Persist flaky filters
 useEffect(() => {
@@ -581,7 +684,7 @@ useEffect(() => {
     } catch (err) {
       setError(err.message || "Unable to connect to backend.");
     } finally {
-  if (showLoading) {
+    if (showLoading) {
           setLoading(false);
         }
       }
@@ -623,30 +726,87 @@ useEffect(() => {
     }
   }, []);
 
-  // Load failure analytics
-  const loadFailureAnalytics = useCallback(async () => {
-    setFailureAnalyticsLoading(true);
-    setFailureAnalyticsError("");
+  // Load failure analytics with optional filters
+const loadFailureAnalytics = useCallback(async (filters = {}) => {
+  setFailureAnalyticsLoading(true);
+  setFailureAnalyticsError("");
 
-    try {
-      const response = await fetch(
-        `${API_URL}/api/failure-analytics`
-      );
+  try {
+    const params = new URLSearchParams();
 
-      if (!response.ok) {
-        throw new Error("Unable to load failure analytics.");
-      }
-
-      const data = await response.json();
-      setFailureAnalytics(data);
-    } catch (err) {
-      setFailureAnalyticsError(
-        err.message || "Unable to load failure analytics."
-      );
-    } finally {
-      setFailureAnalyticsLoading(false);
+    if (filters.project && filters.project !== "all") {
+      params.append("project", filters.project);
     }
-  }, []);
+
+    if (filters.framework && filters.framework !== "all") {
+      params.append("framework", filters.framework);
+    }
+
+    if (filters.start_date) {
+      params.append("start_date", filters.start_date);
+    }
+
+    if (filters.end_date) {
+      params.append("end_date", filters.end_date);
+    }
+
+    const queryString = params.toString();
+
+    const url = queryString
+      ? `${API_URL}/api/failure-analytics?${queryString}`
+      : `${API_URL}/api/failure-analytics`;
+
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      throw new Error("Unable to load failure analytics.");
+    }
+
+    const data = await response.json();
+    setFailureAnalytics(data);
+  } catch (err) {
+    setFailureAnalyticsError(
+      err.message || "Unable to load failure analytics."
+    );
+  } finally {
+    setFailureAnalyticsLoading(false);
+  }
+}, []);
+
+  // Apply failure analytics filters
+  const applyAnalyticsFilters = () => {
+    const filters = {
+      project: analyticsProjectFilter,
+      framework: analyticsFrameworkFilter,
+      start_date: analyticsStartDate,
+      end_date: analyticsEndDate
+    };
+
+    if (
+      analyticsStartDate &&
+      analyticsEndDate &&
+      analyticsStartDate > analyticsEndDate
+    ) {
+      setFailureAnalyticsError(
+        "Start date cannot be later than end date."
+      );
+      return;
+    }
+
+    setAppliedAnalyticsFilters(filters);
+    loadFailureAnalytics(filters);
+  };
+
+  // Reset failure analytics filters
+  const resetAnalyticsFilters = () => {
+    setAnalyticsProjectFilter("all");
+    setAnalyticsFrameworkFilter("all");
+    setAnalyticsStartDate("");
+    setAnalyticsEndDate("");
+
+    setAppliedAnalyticsFilters({});
+    loadFailureAnalytics({});
+  };
 
   // Load flaky test intelligence
   const loadFlakyTests = useCallback(async () => {
@@ -748,12 +908,12 @@ useEffect(() => {
     try {
       const params = new URLSearchParams();
 
-      if (flakyProjectFilter !== "all") {
-        params.append("project", flakyProjectFilter);
+      if (rootCauseProjectFilter !== "all") {
+        params.append("project", rootCauseProjectFilter);
       }
 
-      if (flakyFrameworkFilter !== "all") {
-        params.append("framework", flakyFrameworkFilter);
+      if (rootCauseFrameworkFilter !== "all") {
+        params.append("framework", rootCauseFrameworkFilter);
       }
 
       const response = await fetch(
@@ -775,7 +935,7 @@ useEffect(() => {
     } finally {
       setRootCauseLoading(false);
     }
-  }, [flakyProjectFilter, flakyFrameworkFilter]);
+  }, [rootCauseProjectFilter, rootCauseFrameworkFilter]);
 
   // Load Flaky Test Root Cause Correlation
 const loadCorrelationData = useCallback(async () => {
@@ -785,14 +945,13 @@ const loadCorrelationData = useCallback(async () => {
   try {
     const params = new URLSearchParams();
 
-    if (flakyProjectFilter !== "all") {
-      params.append("project", flakyProjectFilter);
+    if (rootCauseProjectFilter !== "all") {
+      params.append("project", rootCauseProjectFilter);
     }
 
-    if (flakyFrameworkFilter !== "all") {
-      params.append("framework", flakyFrameworkFilter);
+    if (rootCauseFrameworkFilter !== "all") {
+      params.append("framework", rootCauseFrameworkFilter);
     }
-
     const response = await fetch(
       `${API_URL}/api/flaky-root-cause-correlation?${params.toString()}`
     );
@@ -812,7 +971,7 @@ const loadCorrelationData = useCallback(async () => {
   } finally {
     setCorrelationLoading(false);
   }
-}, [flakyProjectFilter, flakyFrameworkFilter]);
+  }, [rootCauseProjectFilter, rootCauseFrameworkFilter]);
 
 
   // Flaky filter options
@@ -858,7 +1017,7 @@ const loadCorrelationData = useCallback(async () => {
   const refreshDashboard = () => {
     loadDashboard();
     loadFailureDetection();
-    loadFailureAnalytics();
+    loadFailureAnalytics(appliedAnalyticsFilters);
     loadFlakyTests();
     loadFlakyTrends();
     loadRootCauseIntelligence();
@@ -1049,9 +1208,9 @@ const loadCorrelationData = useCallback(async () => {
   ]);
 
   
-// Filter runs by framework and test status
+  // Filter runs by framework and test status
 
-const filteredRuns = useMemo(() => {
+  const filteredRuns = useMemo(() => {
   return runs.filter((run) => {
     // Framework filter
     const matchesFramework =
@@ -1086,10 +1245,10 @@ const filteredRuns = useMemo(() => {
       matchesSearch
     );
   });
-}, [runs, frameworkFilter, statusFilter, runSearch]);
+  }, [runs, frameworkFilter, statusFilter, runSearch]);
 
-// Sort filtered test runs by actual execution timestamp
-const sortedRuns = useMemo(() => {
+  // Sort filtered test runs by actual execution timestamp
+  const sortedRuns = useMemo(() => {
   const data = [...filteredRuns];
 
   const getRunTimestamp = (run) => {
@@ -1144,29 +1303,29 @@ const sortedRuns = useMemo(() => {
         return timeB - timeA;
       });
   }
-}, [filteredRuns, sortBy]);
+    }, [filteredRuns, sortBy]);
 
-// Pagination
-const totalRuns = sortedRuns.length;
-const totalPages = Math.max(1, Math.ceil(totalRuns / pageSize));
+    // Pagination
+    const totalRuns = sortedRuns.length;
+    const totalPages = Math.max(1, Math.ceil(totalRuns / pageSize));
 
-const paginatedRuns = useMemo(() => {
-  const startIndex = (currentPage - 1) * pageSize;
+    const paginatedRuns = useMemo(() => {
+      const startIndex = (currentPage - 1) * pageSize;
 
-  return sortedRuns.slice(startIndex, startIndex + pageSize);
-}, [sortedRuns, currentPage, pageSize]);
+      return sortedRuns.slice(startIndex, startIndex + pageSize);
+    }, [sortedRuns, currentPage, pageSize]);
 
-const startRecord = totalRuns === 0
-  ? 0
-  : (currentPage - 1) * pageSize + 1;
+    const startRecord = totalRuns === 0
+      ? 0
+      : (currentPage - 1) * pageSize + 1;
 
-const endRecord = Math.min(currentPage * pageSize, totalRuns);
+    const endRecord = Math.min(currentPage * pageSize, totalRuns);
 
-const resetRunFilters = () => {
-  setFrameworkFilter("all");
-  setStatusFilter("all");
-  setRunSearch("");
-};
+    const resetRunFilters = () => {
+      setFrameworkFilter("all");
+      setStatusFilter("all");
+      setRunSearch("");
+    };
 
   // Filter tests by status
   const filteredTestDetails = useMemo(() => {
@@ -1175,29 +1334,22 @@ const resetRunFilters = () => {
     );
   }, [testDetails, statusFilter]);
 
-  // Dashboard totals
+  
+  // Dashboard totals - normalized execution status counts
   const totals = useMemo(() => {
     const runTotals = runs.reduce(
       (acc, run) => {
-        acc.totalTests += getNumber(
-          run.total_tests,
-          run.total
-        );
+        const counts = normalizeExecutionCounts(run);
 
-        acc.passed += getNumber(
-          run.passed,
-          run.passed_tests
-        );
-
-        acc.failed += getNumber(
-          run.failed,
-          run.failed_tests
-        );
-
-        acc.skipped += getNumber(
-          run.skipped,
-          run.skipped_tests
-        );
+        acc.totalTests += counts.totalTests;
+        acc.passed += counts.passed;
+        acc.failed += counts.failed;
+        acc.error += counts.error;
+        acc.timedOut += counts.timedOut;
+        acc.skipped += counts.skipped;
+        acc.flaky += counts.flaky;
+        acc.unknown += counts.unknown;
+        acc.statusTotal += counts.statusTotal;
 
         return acc;
       },
@@ -1205,7 +1357,12 @@ const resetRunFilters = () => {
         totalTests: 0,
         passed: 0,
         failed: 0,
-        skipped: 0
+        error: 0,
+        timedOut: 0,
+        skipped: 0,
+        flaky: 0,
+        unknown: 0,
+        statusTotal: 0
       }
     );
 
@@ -1220,40 +1377,28 @@ const resetRunFilters = () => {
       runTotals.totalTests
     );
 
-    const passed = getNumber(
-      summary.passed,
-      summary.passed_tests,
-      runTotals.passed
-    );
-
-    const failed = getNumber(
-      summary.failed,
-      summary.failed_tests,
-      runTotals.failed
-    );
-
-    const skipped = getNumber(
-      summary.skipped,
-      summary.skipped_tests,
-      runTotals.skipped
-    );
-
     const passRate =
-      summary.pass_rate !== undefined
-        ? getNumber(summary.pass_rate)
-        : totalTests > 0
-          ? (passed / totalTests) * 100
-          : 0;
+      totalTests > 0
+        ? (runTotals.passed / totalTests) * 100
+        : 0;
 
     return {
       totalRuns,
       totalTests,
-      passed,
-      failed,
-      skipped,
+      passed: runTotals.passed,
+      failed: runTotals.failed,
+      error: runTotals.error,
+      timedOut: runTotals.timedOut,
+      skipped: runTotals.skipped,
+      flaky: runTotals.flaky,
+      unknown: runTotals.unknown,
+      statusTotal: runTotals.statusTotal,
+      reconciliationDifference: totalTests - runTotals.statusTotal,
+      isReconciled: totalTests === runTotals.statusTotal,
       passRate
     };
   }, [runs, summary]);
+
 
     // Dashboard: Execution Health Intelligence
   const dashboardHealth = useMemo(() => {
@@ -1287,128 +1432,135 @@ const resetRunFilters = () => {
       className: "critical"
     };
   }, [totals.totalTests, totals.passRate]);
-    // Dashboard: Failure Rate Intelligence
-  const dashboardFailureMetrics = useMemo(() => {
-    const total = totals.totalTests;
+        // Dashboard: Failure Rate Intelligence
+      
+        const dashboardFailureMetrics = useMemo(() => {
+          const total = totals.totalTests;
 
-    return {
-      failureRate:
-        total > 0 ? (totals.failed / total) * 100 : 0,
+          const totalFailures =
+            totals.failed + totals.error + totals.timedOut;
 
-      skippedRate:
-        total > 0 ? (totals.skipped / total) * 100 : 0,
+          return {
+            failureRate:
+              total > 0 ? (totalFailures / total) * 100 : 0,
 
-      passedRate:
-        total > 0 ? (totals.passed / total) * 100 : 0,
+            totalFailures,
 
-      hasData: total > 0
-    };
-  }, [totals]);
-    // Dashboard: Failure Trend Analysis
-  const dashboardFailureTrend = useMemo(() => {
-    const completedRuns = runs
-      .map((run) => {
-        const timestamp = Date.parse(run.created_at ?? "");
-        const totalTests = getNumber(run.total_tests, run.total);
-        const resultCount = getNumber(run.result_count, 0);
-        const failedTests = getNumber(run.failed, run.failed_tests);
-        
+            skippedRate:
+              total > 0 ? (totals.skipped / total) * 100 : 0,
 
-        return {
-          timestamp,
-          totalTests,
-          resultCount,
-          failedTests
-        };
-      })
-      .filter(
-          (run) =>
-            Number.isFinite(run.timestamp) &&
-            run.totalTests > 0 &&
-            run.resultCount >= run.totalTests
-        )
-      .sort((a, b) => a.timestamp - b.timestamp);
+            passedRate:
+              total > 0 ? (totals.passed / total) * 100 : 0,
 
-    const latestRuns = completedRuns.slice(-5);
-    const previousRuns = completedRuns.slice(-10, -5);
+            hasData: total > 0
+          };
+        }, [totals]);
 
-    const calculateFailureRate = (periodRuns) => {
-      const totalTests = periodRuns.reduce(
-        (sum, run) => sum + run.totalTests,
-        0
-      );
-
-      const failedTests = periodRuns.reduce(
-        (sum, run) => sum + run.failedTests,
-        0
-      );
-
-      return totalTests > 0
-        ? (failedTests / totalTests) * 100
-        : 0;
-    };
-
-    if (latestRuns.length < 5 || previousRuns.length < 5) {
-      return {
-        status: "Insufficient Data",
-        message: "At least 10 completed runs are required to compare two periods.",
-        latestRate: calculateFailureRate(latestRuns),
-        previousRate: null,
-        difference: null,
-        latestRunCount: latestRuns.length,
-        previousRunCount: previousRuns.length
-      };
-    }
-
-    const latestRate = calculateFailureRate(latestRuns);
-    const previousRate = calculateFailureRate(previousRuns);
-    const difference = latestRate - previousRate;
-
-    let status = "Stable";
-    let message = "Failure rate is relatively stable.";
-
-    if (difference < -1) {
-      status = "Improving";
-      message = "Failure rate has decreased compared with the previous period.";
-    } else if (difference > 1) {
-      status = "Worsening";
-      message = "Failure rate has increased compared with the previous period.";
-    }
-
-    return {
-      status,
-      message,
-      latestRate,
-      previousRate,
-      difference,
-      latestRunCount: latestRuns.length,
-      previousRunCount: previousRuns.length
-    };
-  }, [runs]);
-    // Dashboard: Failure Trend Drill-down Data
-        const dashboardFailureTrendRuns = useMemo(() => {
+        // Dashboard: Failure Trend Analysis
+      const dashboardFailureTrend = useMemo(() => {
         const completedRuns = runs
-          .filter((run) => {
+          .map((run) => {
             const timestamp = Date.parse(run.created_at ?? "");
             const totalTests = getNumber(run.total_tests, run.total);
             const resultCount = getNumber(run.result_count, 0);
+            const failedTests = getNumber(run.failed, run.failed_tests);
+            
 
-            return (
-              Number.isFinite(timestamp) &&
-              totalTests > 0 &&
-              resultCount >= totalTests
-            );
+            return {
+              timestamp,
+              totalTests,
+              resultCount,
+              failedTests
+            };
           })
-          .sort(
-            (a, b) =>
-              Date.parse(a.created_at) - Date.parse(b.created_at)
+          .filter(
+              (run) =>
+                Number.isFinite(run.timestamp) &&
+                run.totalTests > 0 &&
+                run.resultCount >= run.totalTests
+            )
+          .sort((a, b) => a.timestamp - b.timestamp);
+
+        const latestRuns = completedRuns.slice(-5);
+        const previousRuns = completedRuns.slice(-10, -5);
+
+        const calculateFailureRate = (periodRuns) => {
+          const totalTests = periodRuns.reduce(
+            (sum, run) => sum + run.totalTests,
+            0
           );
 
-        return {
-          previousRuns: completedRuns.slice(-10, -5),
-          latestRuns: completedRuns.slice(-5)
+          const failedTests = periodRuns.reduce(
+            (sum, run) => sum + run.failedTests,
+            0
+          );
+
+          return totalTests > 0
+            ? (failedTests / totalTests) * 100
+            : 0;
         };
-      }, [runs]);
+
+        if (latestRuns.length < 5 || previousRuns.length < 5) {
+          return {
+            status: "Insufficient Data",
+            message: "At least 10 completed runs are required to compare two periods.",
+            latestRate: calculateFailureRate(latestRuns),
+            previousRate: null,
+            difference: null,
+            latestRunCount: latestRuns.length,
+            previousRunCount: previousRuns.length
+          };
+        }
+
+        const latestRate = calculateFailureRate(latestRuns);
+        const previousRate = calculateFailureRate(previousRuns);
+        const difference = latestRate - previousRate;
+
+          let status = "Stable";
+          let message = "Failure rate is relatively stable.";
+
+          if (difference < -1) {
+          status = "Improving";
+          message = "Failure rate has decreased compared with the previous period.";
+          } else if (difference > 1) {
+          status = "Worsening";
+          message = "Failure rate has increased compared with the previous period.";
+          }
+
+          return {
+          status,
+          message,
+          latestRate,
+          previousRate,
+          difference,
+          latestRunCount: latestRuns.length,
+          previousRunCount: previousRuns.length
+        };
+          }, [runs]);
+          // Dashboard: Failure Trend Drill-down Data
+            const dashboardFailureTrendRuns = useMemo(() => {
+            const completedRuns = runs
+              .filter((run) => {
+                const timestamp = Date.parse(run.created_at ?? "");
+                const totalTests = getNumber(run.total_tests, run.total);
+                const resultCount = getNumber(run.result_count, 0);
+
+                return (
+                  Number.isFinite(timestamp) &&
+                  totalTests > 0 &&
+                  resultCount >= totalTests
+                );
+              })
+              .sort(
+                (a, b) =>
+                  Date.parse(a.created_at) - Date.parse(b.created_at)
+              );
+
+            return {
+              previousRuns: completedRuns.slice(-10, -5),
+              latestRuns: completedRuns.slice(-5)
+            };
+          }, [runs]);
   // Dashboard: Latest 5 Test Runs
     const dashboardRecentRuns = useMemo(() => {
           return [...runs]
@@ -1424,12 +1576,14 @@ const resetRunFilters = () => {
       .slice(0, 5);
   }, [runs]);
 
+  
   // Dashboard: Framework-wise execution statistics
   const dashboardFrameworkStats = useMemo(() => {
     const stats = {};
 
     runs.forEach((run) => {
       const framework = getFramework(run);
+      const counts = normalizeExecutionCounts(run);
 
       if (!stats[framework]) {
         stats[framework] = {
@@ -1438,35 +1592,37 @@ const resetRunFilters = () => {
           totalTests: 0,
           passed: 0,
           failed: 0,
-          skipped: 0
+          skipped: 0,
+          error: 0,
+          timedOut: 0,
+          flaky: 0,
+          unknown: 0,
+          statusTotal: 0,
+          reconciliationErrors: 0
         };
       }
 
-      stats[framework].totalRuns += 1;
+      const item = stats[framework];
 
-      stats[framework].totalTests += getNumber(
-        run.total_tests,
-        run.total
-      );
+      item.totalRuns += 1;
+      item.totalTests += counts.totalTests;
+      item.passed += counts.passed;
+      item.failed += counts.failed;
+      item.skipped += counts.skipped;
+      item.error += counts.error;
+      item.timedOut += counts.timedOut;
+      item.flaky += counts.flaky;
+      item.unknown += counts.unknown;
+      item.statusTotal += counts.statusTotal;
 
-      stats[framework].passed += getNumber(
-        run.passed,
-        run.passed_tests
-      );
-
-      stats[framework].failed += getNumber(
-        run.failed,
-        run.failed_tests
-      );
-
-      stats[framework].skipped += getNumber(
-        run.skipped,
-        run.skipped_tests
-      );
+      if (!counts.isReconciled) {
+        item.reconciliationErrors += 1;
+      }
     });
 
     return Object.values(stats);
   }, [runs]);
+
 
   // Dashboard: Recent failed runs
   const dashboardFailedRuns = useMemo(() => {
@@ -1652,28 +1808,65 @@ const resetRunFilters = () => {
           .find((item) => item.id === activeSubMenu)?.title
           || "Dashboard"}
       </h2>
-
-         <div hidden={activeSubMenu !== "test-data-intelligence"}>
-            <TestDataIntelligence />
+          <div hidden={activeSubMenu !== "api-automation"}>
+            <APIAutomation />
           </div>
-
+         <div hidden={activeSubMenu !== "requirement-traceability"}>
+            <RequirementTraceability />
+          </div>
+          <div hidden={activeSubMenu !== "requirement-review"}>
+            <RequirementReview projectId={1} />
+          </div>
+          <div hidden={activeSubMenu !== "requirement-import-history"}>
+            <RequirementImportHistory />
+          </div>
+         <div hidden={activeSubMenu !== "test-data-intelligence"}>
+            <TestDataIntelligence selectedProject={activeAnalysisProject} />
+          </div>
+          <div hidden={activeSubMenu !== "import-playwright-report"}>
+            <PlaywrightReportUpload
+              onImportSuccess={() => loadDashboard(false)}
+            />
+          </div>
           <div hidden={activeSubMenu !== "test-data-generator"}>
             <TestDataGenerator />
           </div>
 
           <div hidden={activeSubMenu !== "project-registry"}>
-            <ProjectRegistry />
+            <ProjectRegistry
+             onNavigateToService={(destination, project) => {
+                const destinationMenu = NAVIGATION.find((menu) =>
+                  menu.items.some((item) => item.id === destination)
+                );
+
+                if (destinationMenu) {
+                  setActiveAnalysisProject(project || null);
+                  handleSubMenuClick(destinationMenu.id, destination);
+                }
+              }}
+            />
           </div>
 
           <div hidden={activeSubMenu !== "project-understanding"}>
-            <ProjectUnderstanding />
+            <ProjectUnderstanding selectedProject={activeAnalysisProject} />
+          </div>
+          <div hidden={activeSubMenu !== "analysis-workspace"}>
+            <GuidedAnalysisWorkspace
+              selectedProject={activeAnalysisProject}
+            />
+          </div>
+          <div hidden={activeSubMenu !== "requirement-document-upload"}>
+            <RequirementDocumentUpload
+              projectId={1}
+              onOpenReview={() => setActiveSubMenu("requirement-review")}
+            />
           </div>
           {/* Summary Cards */}
-          <section
-              className="summary-grid"
-              hidden={activeSubMenu !== "overview"}
-          >
           
+          <section
+            className="summary-grid"
+            hidden={activeSubMenu !== "overview"}
+          >
             <div className="summary-card">
               <h3>Total Runs</h3>
               <h2>{totals.totalRuns}</h2>
@@ -1695,8 +1888,28 @@ const resetRunFilters = () => {
             </div>
 
             <div className="summary-card">
+              <h3>Error</h3>
+              <h2>{totals.error}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Timed Out</h3>
+              <h2>{totals.timedOut}</h2>
+            </div>
+
+            <div className="summary-card">
               <h3>Skipped</h3>
               <h2>{totals.skipped}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Flaky</h3>
+              <h2>{totals.flaky}</h2>
+            </div>
+
+            <div className="summary-card">
+              <h3>Unknown</h3>
+              <h2>{totals.unknown}</h2>
             </div>
 
             <div className="summary-card">
@@ -1705,45 +1918,29 @@ const resetRunFilters = () => {
             </div>
           </section>
 
-                    {/* Dashboard Execution Health */}
+                    
+          {/* Dashboard Execution Health */}
           <section
             className="dashboard-health-section"
             hidden={activeSubMenu !== "overview"}
           >
-            <h2>Execution Health</h2>
-
-            <div className="summary-grid">
-              <div className="summary-card">
-                <h3>Passed Tests</h3>
-                <h2>{totals.passed}</h2>
+            <div className="health-overview-header">
+              <div>
+                <h2>Execution Health</h2>
+                <p>
+                  Overall Pass Rate:{" "}
+                  <strong>{totals.passRate.toFixed(1)}%</strong>
+                </p>
               </div>
 
-              <div className="summary-card">
-                <h3>Failed Tests</h3>
-                <h2>{totals.failed}</h2>
+              <div className={`dashboard-health-status ${dashboardHealth.className}`}>
+                <span className="health-status-label">Execution Status</span>
+                <strong>{dashboardHealth.status}</strong>
+                <p>{dashboardHealth.message}</p>
               </div>
-
-              <div className="summary-card">
-                <h3>Skipped Tests</h3>
-                <h2>{totals.skipped}</h2>
-              </div>
-            </div>
-
-            <p>
-              Overall Pass Rate:{" "}
-              <strong>{totals.passRate.toFixed(1)}%</strong>
-            </p>
-
-            <div className={`dashboard-health-status ${dashboardHealth.className}`}>
-              <span className="health-status-label">
-                Execution Status
-              </span>
-
-              <strong>{dashboardHealth.status}</strong>
-
-              <p>{dashboardHealth.message}</p>
             </div>
           </section>
+
           {/* Dashboard: Failure Rate Intelligence */}
           <section
             className="dashboard-failure-intelligence"
@@ -1761,7 +1958,11 @@ const resetRunFilters = () => {
                   <strong className="failure-rate-value">
                     {dashboardFailureMetrics.failureRate.toFixed(1)}%
                   </strong>
-                  <small>{totals.failed} failed out of {totals.totalTests} tests</small>
+                  <small>
+                    {dashboardFailureMetrics.totalFailures} failures
+                    ({totals.failed} failed, {totals.error} errors,
+                    {totals.timedOut} timed out) out of {totals.totalTests} tests
+                  </small>
                 </div>
 
                 <div className="failure-intelligence-card">
@@ -1784,10 +1985,15 @@ const resetRunFilters = () => {
             )}
           </section>
           {/* Dashboard: Failure Trend Analysis */}
-          <section
-            className="dashboard-trend-section"
-            hidden={activeSubMenu !== "overview"}
-          >
+           <section
+                className="dashboard-distribution-section"
+                hidden={activeSubMenu !== "overview"}
+              >
+            <details className="dashboard-collapsible">
+               <summary>
+                    <span>Failure Trend Analysis</span>
+                    <span className="collapse-hint">Expand / Collapse</span>
+                  </summary>
             <h2>Failure Trend Analysis</h2>
 
             <p className="dashboard-trend-description">
@@ -1861,7 +2067,7 @@ const resetRunFilters = () => {
                           <tr key={`${getProject(run)}-${getRunId(run)}-previous-${index}`}>
                             <td>{getProject(run)}</td>
                             <td>{getRunId(run)}</td>
-                            <td>{run.framework ?? "N/A"}</td>
+                            <td>{formatFramework(getFramework(run))}</td>
                             <td>
                               {run.created_at
                                 ? new Date(run.created_at).toLocaleString()
@@ -1909,7 +2115,7 @@ const resetRunFilters = () => {
                           <tr key={`${getProject(run)}-${getRunId(run)}-latest-${index}`}>
                             <td>{getProject(run)}</td>
                             <td>{getRunId(run)}</td>
-                            <td>{run.framework ?? "N/A"}</td>
+                            <td>{formatFramework(getFramework(run))}</td>
                             <td>
                               {run.created_at
                                 ? new Date(run.created_at).toLocaleString()
@@ -1933,14 +2139,20 @@ const resetRunFilters = () => {
               </div>
 
             </div>
+            </details>
           </section>
 
-
+        <div className="dashboard-summary-row"></div>
           {/* Dashboard: Pass / Fail Distribution */}
-            <div
-              className="dashboard-distribution-section"
-              hidden={activeSubMenu !== "overview"}
-            >
+            <section
+                className="dashboard-distribution-section"
+                hidden={activeSubMenu !== "overview"}
+              >
+                <details className="dashboard-collapsible">
+                  <summary>
+                    <span>Test Result Distribution</span>
+                    <span className="collapse-hint">Expand / Collapse</span>
+                  </summary>
               <h2>Test Result Distribution</h2>
 
               <div className="distribution-summary">
@@ -2007,19 +2219,25 @@ const resetRunFilters = () => {
                   Skipped: {totals.skipped}
                 </span>
               </div>
-            </div>
+           </details>
+          </section>
           {/* Dashboard Framework Summary */}
           <section
             className="dashboard-framework-section"
             hidden={activeSubMenu !== "overview"}
-            >
-            <h2>Framework Execution Summary</h2>
+          >
+            <details className="dashboard-collapsible">
+              <summary>
+                <span>Framework Execution Summary</span>
+                <span className="collapse-hint">Expand / Collapse</span>
+              </summary>
 
             {dashboardFrameworkStats.length === 0 ? (
               <p>No framework execution data available.</p>
             ) : (
               <div className="table-container">
                 <table className="runs-table">
+                  
                   <thead>
                     <tr>
                       <th>Framework</th>
@@ -2027,126 +2245,221 @@ const resetRunFilters = () => {
                       <th>Total Tests</th>
                       <th>Passed</th>
                       <th>Failed</th>
+                      <th>Error</th>
+                      <th>Timed Out</th>
                       <th>Skipped</th>
+                      <th>Flaky</th>
+                      <th>Unknown</th>
                     </tr>
                   </thead>
 
                   <tbody>
                     {dashboardFrameworkStats.map((item) => (
                       <tr key={item.framework}>
-                        <td>{item.framework.toUpperCase()}</td>
+                        <td>{formatFramework(item.framework)}</td>
                         <td>{item.totalRuns}</td>
                         <td>{item.totalTests}</td>
                         <td>{item.passed}</td>
                         <td>{item.failed}</td>
+                        <td>{item.error}</td>
+                        <td>{item.timedOut}</td>
                         <td>{item.skipped}</td>
+                        <td>{item.flaky}</td>
+                        <td>{item.unknown}</td>
                       </tr>
                     ))}
                   </tbody>
+
                 </table>
               </div>
             )}
+            </details>
           </section>
-          {/* Dashboard: Framework Comparison */}
+            {/* Dashboard: Framework Comparison */}
           <section
-            className="dashboard-comparison-section"
-            hidden={activeSubMenu !== "overview"}
-          >
-            <h2>Framework Performance Comparison</h2>
+              className="dashboard-comparison-section"
+              hidden={activeSubMenu !== "overview"}
+            >
+              <details className="dashboard-collapsible">
+                <summary>
+                  <span>Framework Performance Comparison</span>
+                  <span className="collapse-hint">Expand / Collapse</span>
+                </summary>
 
             {dashboardFrameworkStats.length === 0 ? (
               <p>No framework comparison data available.</p>
-            ) : (
+              ) : (
               <div className="framework-comparison-grid">
-                {dashboardFrameworkStats.map((item) => {
-                  const passRate =
-                    item.totalTests > 0
-                      ? (item.passed / item.totalTests) * 100
-                      : 0;
+                
+                  {dashboardFrameworkStats.map((item) => {
+                    const rateFor = (count) =>
+                      item.totalTests > 0
+                        ? (count / item.totalTests) * 100
+                        : 0;
 
-                  const failedRate =
-                    item.totalTests > 0
-                      ? (item.failed / item.totalTests) * 100
-                      : 0;
+                    const passRate = rateFor(item.passed);
 
-                  const skippedRate =
-                    item.totalTests > 0
-                      ? (item.skipped / item.totalTests) * 100
-                      : 0;
+                    const failureRate = rateFor(
+                      item.failed + item.error + item.timedOut
+                    );
 
-                  return (
-                    <div
-                      className="framework-comparison-card"
-                      key={item.framework}
-                    >
-                      <h3>{item.framework.toUpperCase()}</h3>
+                    const skippedRate = rateFor(item.skipped);
+                    const flakyRate = rateFor(item.flaky);
+                    const errorRate = rateFor(item.error);
+                    const timedOutRate = rateFor(item.timedOut);
+                    const failedRate = rateFor(item.failed);
+                    const unknownRate = rateFor(item.unknown);
 
-                      <div className="framework-pass-rate">
-                        {passRate.toFixed(1)}%
-                        <span> Pass Rate</span>
-                      </div>
+                    return (
+                      <div
+                        className="framework-comparison-card"
+                        key={item.framework}
+                      >
+                        <h3>{formatFramework(item.framework)}</h3>
 
-                      <div className="framework-progress-track">
-                        <div
-                          className="framework-progress-passed"
-                          style={{ width: `${passRate}%` }}
-                        />
-
-                        <div
-                          className="framework-progress-failed"
-                          style={{ width: `${failedRate}%` }}
-                        />
-
-                        <div
-                          className="framework-progress-skipped"
-                          style={{ width: `${skippedRate}%` }}
-                        />
-                      </div>
-
-                      <div className="framework-comparison-metrics">
-                        <div>
-                          <span>Total Runs</span>
-                          <strong>{item.totalRuns}</strong>
+                        <div className="framework-pass-rate">
+                          {passRate.toFixed(1)}%
+                          <span> Pass Rate</span>
                         </div>
 
-                        <div>
-                          <span>Total Tests</span>
-                          <strong>{item.totalTests}</strong>
+                        <div className="framework-progress-track">
+                          <div
+                            className="framework-progress-passed"
+                            style={{ width: `${passRate}%` }}
+                            title={`Passed: ${item.passed}`}
+                          />
+
+                          <div
+                            className="framework-progress-failed"
+                            style={{ width: `${failedRate}%` }}
+                            title={`Failed: ${item.failed}`}
+                          />
+
+                          <div
+                            className="framework-progress-error"
+                            style={{ width: `${errorRate}%` }}
+                            title={`Error: ${item.error}`}
+                          />
+
+                          <div
+                            className="framework-progress-timeout"
+                            style={{ width: `${timedOutRate}%` }}
+                            title={`Timed Out: ${item.timedOut}`}
+                          />
+
+                          <div
+                            className="framework-progress-skipped"
+                            style={{ width: `${skippedRate}%` }}
+                            title={`Skipped: ${item.skipped}`}
+                          />
+
+                          <div
+                            className="framework-progress-flaky"
+                            style={{ width: `${flakyRate}%` }}
+                            title={`Flaky: ${item.flaky}`}
+                          />
+
+                          <div
+                            className="framework-progress-unknown"
+                            style={{ width: `${unknownRate}%` }}
+                            title={`Unknown: ${item.unknown}`}
+                          />
                         </div>
 
-                        <div>
+                        <div className="framework-comparison-legend">
                           <span>Passed</span>
-                          <strong className="framework-passed-text">
-                            {item.passed}
-                          </strong>
-                        </div>
-
-                        <div>
                           <span>Failed</span>
-                          <strong className="framework-failed-text">
-                            {item.failed}
-                          </strong>
+                          <span>Error</span>
+                          <span>Timed Out</span>
+                          <span>Skipped</span>
+                          <span>Flaky</span>
+                          <span>Unknown</span>
                         </div>
 
-                        <div>
-                          <span>Skipped</span>
-                          <strong className="framework-skipped-text">
-                            {item.skipped}
-                          </strong>
+                        <div className="framework-comparison-metrics">
+                          <div>
+                            <span>Total Runs</span>
+                            <strong>{item.totalRuns}</strong>
+                          </div>
+
+                          <div>
+                            <span>Total Tests</span>
+                            <strong>{item.totalTests}</strong>
+                          </div>
+
+                          <div>
+                            <span>Pass Rate</span>
+                            <strong className="framework-passed-text">
+                              {passRate.toFixed(1)}%
+                            </strong>
+                          </div>
+
+                          <div>
+                            <span>Failure Rate</span>
+                            <strong className="framework-failed-text">
+                              {failureRate.toFixed(1)}%
+                            </strong>
+                          </div>
+
+                          <div>
+                            <span>Passed</span>
+                            <strong className="framework-passed-text">
+                              {item.passed}
+                            </strong>
+                          </div>
+
+                          <div>
+                            <span>Failed</span>
+                            <strong className="framework-failed-text">
+                              {item.failed}
+                            </strong>
+                          </div>
+
+                          <div>
+                            <span>Error</span>
+                            <strong>{item.error}</strong>
+                          </div>
+
+                          <div>
+                            <span>Timed Out</span>
+                            <strong>{item.timedOut}</strong>
+                          </div>
+
+                          <div>
+                            <span>Skipped</span>
+                            <strong className="framework-skipped-text">
+                              {item.skipped}
+                            </strong>
+                          </div>
+
+                          <div>
+                            <span>Flaky</span>
+                            <strong>{item.flaky}</strong>
+                          </div>
+
+                          <div>
+                            <span>Unknown</span>
+                            <strong>{item.unknown}</strong>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+
               </div>
             )}
+              </details>
           </section>
            {/* Dashboard: Latest 5 Test Runs */}
           <section
-            className="dashboard-recent-runs-section"
-            hidden={activeSubMenu !== "overview"}
+              className="dashboard-recent-runs-section"
+              hidden={activeSubMenu !== "overview"}
             >
-            <h2>Latest 5 Test Runs</h2>
+              <details className="dashboard-collapsible">
+                <summary>
+                  <span>Latest 5 Test Runs</span>
+                  <span className="collapse-hint">Expand / Collapse</span>
+                </summary>
 
             {dashboardRecentRuns.length === 0 ? (
               <p>No test runs available yet.</p>
@@ -2188,14 +2501,29 @@ const resetRunFilters = () => {
                         run.skipped_tests
                       );
 
-                      const runStatus =
-                        failed > 0
-                          ? "Failed"
-                          : totalTests > 0 && passed + skipped >= totalTests
-                            ? "Passed"
-                            : "In Progress / Unknown";
+                      
+                      const errorCount = getNumber(run.error, run.error_tests);
+                      const timedOut = getNumber(run.timed_out, run.timed_out_tests);
+                      const flaky = getNumber(run.flaky, run.flaky_tests);
+                      const failedOnly = getNumber(
+                        run.failed_only,
+                        Math.max(0, failed - errorCount - timedOut)
+                      );
 
-                      return (
+                      const runStatus =
+                          failedOnly > 0
+                            ? "Failed"
+                            : errorCount > 0
+                              ? "Error"
+                              : timedOut > 0
+                                ? "Timed Out"
+                                : flaky > 0
+                                  ? "Flaky"
+                                  : totalTests > 0 && passed + skipped >= totalTests
+                                    ? "Passed"
+                                    : "In Progress / Unknown";
+
+                        return (
                         <tr
                           key={`${getProject(run)}-${getRunId(run)}-${index}`}
                         >
@@ -2220,7 +2548,8 @@ const resetRunFilters = () => {
                   </tbody>
                 </table>
               </div>
-            )}
+                      )}
+            </details>
           </section>
            {/* Dashboard: Recent Failures */}
           <section
@@ -2245,7 +2574,7 @@ const resetRunFilters = () => {
                   </thead>
 
                   <tbody>
-                    {dashboardFailedRuns.map((run, index) => (
+                    {dashboardFailedRuns.slice(0, 3).map((run, index) => (
                       <tr
                         key={`${getProject(run)}-${getRunId(run)}-${index}`}
                       >
@@ -2287,47 +2616,167 @@ const resetRunFilters = () => {
             ) : failureGroups.length === 0 ? (
               <p>No duplicate failure groups found.</p>
             ) : (
-              failureGroups.map((group) => (
-                <div
-                  className="failure-group-card"
-                  key={group.fingerprint}
-                >
-                  <h3>
-                    {group.occurrence_count} Occurrences -{" "}
-                    {group.failure_category}
-                  </h3>
+              failureGroups.map((group) => {
+                const runs = Array.isArray(group.runs)
+                  ? group.runs
+                  : [];
 
-                  <p>
-                    <strong>Framework:</strong>{" "}
-                    {group.framework}
-                  </p>
+                const frameworkCounts = runs.reduce((counts, run) => {
+                  const framework = (run.framework || "unknown").trim();
 
-                  <p>
-                    <strong>Error:</strong>{" "}
-                    {group.normalized_error}
-                  </p>
+                  const key = framework.toLowerCase();
 
-                  <p>
-                    <strong>Fingerprint:</strong>{" "}
-                    {group.fingerprint}
-                  </p>
+                  counts[key] = counts[key] || {
+                    name: framework,
+                    count: 0
+                  };
 
-                  <h4>Related Test Runs</h4>
+                  counts[key].count += 1;
 
-                  {(group.runs ?? []).map((run, index) => (
-                    <div
-                      key={`${run.project}-${run.run_id}-${index}`}
-                    >
-                      <p>
-                        <strong>{run.run_id}</strong> -{" "}
-                        {run.test_name} ({run.status})
-                      </p>
+                  return counts;
+                }, {});
 
-                      <p>Project: {run.project}</p>
+                const frameworks = Array.isArray(group.frameworks)
+                  ? group.frameworks
+                  : Object.values(frameworkCounts).map((item) => item.name);
+
+                const frameworkColors = {
+                  selenium: "framework-selenium",
+                  playwright: "framework-playwright",
+                  api: "framework-api"
+                };
+
+                return (
+                  <div
+                    className="failure-group-card"
+                    key={group.fingerprint}
+                  >
+                    <div className="failure-group-header">
+                      <div>
+                        <h3>
+                          {group.occurrence_count} Occurrences -{" "}
+                          {group.failure_category}
+                        </h3>
+
+                        <p>
+                          <strong>Unified Failure Group</strong>
+                        </p>
+                      </div>
+
+                      <span className="unified-failure-badge">
+                        {frameworks.length} Framework
+                        {frameworks.length !== 1 ? "s" : ""}
+                      </span>
                     </div>
-                  ))}
-                </div>
-              ))
+
+                    <p>
+                      <strong>Affected Frameworks:</strong>
+                    </p>
+
+                    <div className="framework-badge-list">
+                      {frameworks.map((framework) => {
+                        const key = framework.toLowerCase();
+
+                        return (
+                          <span
+                            key={key}
+                            className={`framework-badge ${
+                              frameworkColors[key] || "framework-other"
+                            }`}
+                          >
+                            {framework}
+                          </span>
+                        );
+                      })}
+                    </div>
+
+                    <h4>Framework Distribution</h4>
+
+                    <div className="framework-distribution">
+                      {Object.entries(frameworkCounts).map(([key, item]) => (
+                        <div
+                          className="framework-count-row"
+                          key={key}
+                        >
+                          <span>{item.name}</span>
+                          <strong>{item.count}</strong>
+                        </div>
+                      ))}
+                    </div>
+
+                    <p>
+                      <strong>Error:</strong>{" "}
+                      {group.normalized_error}
+                    </p>
+
+                    <p>
+                      <strong>Unified Fingerprint:</strong>
+                    </p>
+
+                    <code className="failure-fingerprint">
+                      {group.fingerprint}
+                    </code>
+
+                    <details className="failure-execution-details">
+                      <summary>
+                        View Related Test Executions ({runs.length})
+                      </summary>
+
+                      {runs.map((run, index) => {
+                        const frameworkFingerprint =
+                          run.framework_fingerprint ||
+                          group.framework_fingerprints?.[
+                            (run.framework || "").toLowerCase()
+                          ]?.[0];
+
+                        return (
+                          <div
+                            className="failure-execution-item"
+                            key={`${run.project}-${run.run_id}-${run.test_id}-${index}`}
+                          >
+                            <h4>{run.test_name}</h4>
+
+                            <p>
+                              <strong>Framework:</strong>{" "}
+                              {run.framework || "Unknown"}
+                            </p>
+
+                            <p>
+                              <strong>Project:</strong>{" "}
+                              {run.project}
+                            </p>
+
+                            <p>
+                              <strong>Run ID:</strong>{" "}
+                              {run.run_id}
+                            </p>
+
+                            <p>
+                              <strong>Test ID:</strong>{" "}
+                              {run.test_id}
+                            </p>
+
+                            <p>
+                              <strong>Status:</strong>{" "}
+                              {run.status}
+                            </p>
+
+                            {frameworkFingerprint && (
+                              <p>
+                                <strong>Framework Fingerprint:</strong>
+                                <br />
+                                <code className="failure-fingerprint">
+                                  {frameworkFingerprint}
+                                </code>
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </details>
+                  </div>
+                );
+              })
             )}
 
             <h2>Incomplete Failures</h2>
@@ -2383,7 +2832,79 @@ const resetRunFilters = () => {
           <section className="analytics-section" hidden={activeSubMenu !== "failure-analytics"}>
 
             <h2>Failure Analytics & Trends</h2>
+                        {/* Failure Analytics Filters */}
+            <div className="analytics-filters">
 
+              <div className="filter-group">
+                <label>Project</label>
+                <select
+                  value={analyticsProjectFilter}
+                  onChange={(e) => setAnalyticsProjectFilter(e.target.value)}
+                >
+                  <option value="all">All Projects</option>
+                  {[...new Set(
+                    runs.map((run) => getProject(run)).filter(
+                      (project) => project && project !== "N/A"
+                    )
+                  )].sort().map((project) => (
+                    <option key={project} value={project}>
+                      {project}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label>Framework</label>
+                <select
+                  value={analyticsFrameworkFilter}
+                  onChange={(e) => setAnalyticsFrameworkFilter(e.target.value)}
+                >
+                  <option value="all">All Frameworks</option>
+                  {[...new Set(
+                    runs.map((run) => getFramework(run)).filter(Boolean)
+                  )].sort().map((framework) => (
+                    <option key={framework} value={framework}>
+                      {formatFramework(framework)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label>Start Date</label>
+                <input
+                  type="date"
+                  value={analyticsStartDate}
+                  max={analyticsEndDate || undefined}
+                  onChange={(e) => setAnalyticsStartDate(e.target.value)}
+                />
+              </div>
+
+              <div className="filter-group">
+                <label>End Date</label>
+                <input
+                  type="date"
+                  value={analyticsEndDate}
+                  min={analyticsStartDate || undefined}
+                  onChange={(e) => setAnalyticsEndDate(e.target.value)}
+                />
+              </div>
+
+              <div className="analytics-filter-actions">
+                <button onClick={applyAnalyticsFilters}>
+                  Apply Filters
+                </button>
+
+                <button
+                  type="button"
+                  onClick={resetAnalyticsFilters}
+                >
+                  Reset
+                </button>
+              </div>
+
+            </div>
             {failureAnalyticsLoading ? (
               <p>Loading analytics...</p>
             ) : failureAnalyticsError ? (
@@ -2670,54 +3191,80 @@ const resetRunFilters = () => {
           </section>
 
           
-        {/* Recent Test Runs Filters */}
-        <section
+        
+          {/* Recent Test Runs Filters */}
+          <section
             className="filter-section"
             hidden={activeSubMenu !== "recent-runs"}
-            >
+          >
             <div className="filter-group">
-            <label htmlFor="runSearch">Search Test Runs</label>
-            <input
-            id="runSearch"
-            type="text"
-            placeholder="Search Project Name or Run ID..."
-            value={runSearch}
-            onChange={(event) => setRunSearch(event.target.value)}
-            />
+              <label htmlFor="runSearch">Search Test Runs</label>
+              <input
+                id="runSearch"
+                type="text"
+                placeholder="Search Project Name or Run ID..."
+                value={runSearch}
+                onChange={(event) => setRunSearch(event.target.value)}
+              />
             </div>
 
             <div className="filter-group">
-            <label htmlFor="frameworkFilter">Framework</label>
-            <select
-            id="frameworkFilter"
-            value={frameworkFilter}
-            onChange={(event) =>
-              setFrameworkFilter(event.target.value)
-            }
-            >
-            <option value="all">All Frameworks</option>
-            <option value="playwright">Playwright</option>
-            <option value="selenium">Selenium</option>
-            </select>
-           </div>
+              <label htmlFor="frameworkFilter">Framework</label>
+              <select
+                id="frameworkFilter"
+                value={frameworkFilter}
+                onChange={(event) => setFrameworkFilter(event.target.value)}
+              >
+                <option value="all">All Frameworks</option>
+                <option value="playwright">Playwright</option>
+                <option value="selenium">Selenium</option>
+                <option value="api">API</option>
+              </select>
+            </div>
 
             <div className="filter-group">
-            <label htmlFor="statusFilter">Test Status</label>
-           <select
-            id="statusFilter"
-            value={statusFilter}
-            onChange={(event) =>
-              setStatusFilter(event.target.value)
-                  }
-            >
-            <option value="all">All Statuses</option>
-            <option value="passed">Passed</option>
-            <option value="failed">Failed</option>
-            <option value="skipped">Skipped</option>
-            <option value="flaky">Flaky</option>
-            <option value="timed_out">Timed Out</option>
-            <option value="error">Error</option>
-            </select>
+              <label htmlFor="statusFilter">Test Status</label>
+              <select
+                id="statusFilter"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+              >
+                <option value="all">All Statuses</option>
+                <option value="passed">Passed</option>
+                <option value="failed">Failed</option>
+                <option value="skipped">Skipped</option>
+                <option value="flaky">Flaky</option>
+                <option value="timed_out">Timed Out</option>
+                <option value="error">Error</option>
+              </select>
+            </div>
+
+            <div className="filter-group">
+              <label htmlFor="sortBy">Sort By</label>
+              <select
+                id="sortBy"
+                value={sortBy}
+                onChange={(event) => setSortBy(event.target.value)}
+              >
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest First</option>
+                <option value="failed">Most Failed</option>
+                <option value="passed">Most Passed</option>
+                <option value="total">Most Tests</option>
+              </select>
+            </div>
+
+            <div className="filter-group">
+              <label htmlFor="pageSize">Records Per Page</label>
+              <select
+                id="pageSize"
+                value={pageSize}
+                onChange={(event) => setPageSize(Number(event.target.value))}
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+              </select>
             </div>
 
             <div className="filter-group">
@@ -2728,36 +3275,10 @@ const resetRunFilters = () => {
                 onClick={resetRunFilters}
               >
                 Reset Filters
-                <div className="filter-group">
-                <label htmlFor="sortBy">Sort By</label>
-                <select
-                  id="sortBy"
-                  value={sortBy}
-                  onChange={(event) => setSortBy(event.target.value)}
-                >
-                  <option value="newest">Newest First</option>
-                  <option value="oldest">Oldest First</option>
-                  <option value="failed">Most Failed</option>
-                  <option value="passed">Most Passed</option>
-                  <option value="total">Most Tests</option>
-                </select>
-              </div>
-
-              <div className="filter-group">
-                <label htmlFor="pageSize">Records Per Page</label>
-                <select
-                  id="pageSize"
-                  value={pageSize}
-                  onChange={(event) => setPageSize(Number(event.target.value))}
-                >
-                  <option value={10}>10</option>
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                </select>
-              </div>
               </button>
             </div>
           </section>
+
 
 
           {/* Flaky Test Filters */}
@@ -2780,9 +3301,9 @@ const resetRunFilters = () => {
 
               <select
                 id="flakyProjectFilter"
-                value={flakyProjectFilter}
+                value={rootCauseProjectFilter}
                 onChange={(event) =>
-                  setFlakyProjectFilter(event.target.value)
+                  setRootCauseProjectFilter(event.target.value)
                 }
               >
                 <option value="all">All Projects</option>
@@ -2802,9 +3323,9 @@ const resetRunFilters = () => {
 
               <select
                 id="flakyFrameworkFilter"
-                value={flakyFrameworkFilter}
+                value={rootCauseFrameworkFilter}
                 onChange={(event) =>
-                  setFlakyFrameworkFilter(event.target.value)
+                  setRootCauseFrameworkFilter(event.target.value)
                 }
               >
                 <option value="all">All Frameworks</option>
@@ -3494,6 +4015,50 @@ const resetRunFilters = () => {
                                   </p>
                                 </div>
 
+                                {/* Framework-wise Occurrence Breakdown */}
+                                <div className="root-cause-detail">
+                                  <strong>Framework-wise Occurrences</strong>
+
+                                  {Object.entries(
+                                    (group.runs || []).reduce((counts, run) => {
+                                      const framework = (run.framework || "Unknown").trim();
+
+                                      const displayName = {
+                                        api: "API",
+                                        playwright: "Playwright",
+                                        selenium: "Selenium"
+                                      }[framework.toLowerCase()] || framework;
+
+                                      counts[displayName] = (counts[displayName] || 0) + 1;
+
+                                      return counts;
+                                    }, {})
+                                  ).length === 0 ? (
+                                    <p>No framework occurrence data available.</p>
+                                  ) : (
+                                    Object.entries(
+                                      (group.runs || []).reduce((counts, run) => {
+                                        const framework = (run.framework || "Unknown").trim();
+
+                                        const displayName = {
+                                          api: "API",
+                                          playwright: "Playwright",
+                                          selenium: "Selenium"
+                                        }[framework.toLowerCase()] || framework;
+
+                                        counts[displayName] = (counts[displayName] || 0) + 1;
+
+                                        return counts;
+                                      }, {})
+                                    ).map(([framework, count]) => (
+                                      <div className="root-cause-run" key={framework}>
+                                        <strong>{framework}</strong>
+                                        <span>{count} Occurrences</span>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+
                                 {/* Project-wise Recurrence */}
                                 <div>
                                   <strong>Project-wise Recurrence</strong>
@@ -3540,6 +4105,9 @@ const resetRunFilters = () => {
                                         </span>
                                         <span>
                                           Occurrences: {test.occurrence_count ?? "N/A"}
+                                        </span>
+                                        <span>
+                                          Frameworks: {(test.frameworks || []).join(", ") || "Unknown"}
                                         </span>
                                       </div>
                                     ))
@@ -3665,53 +4233,106 @@ const resetRunFilters = () => {
                       <th>Project</th>
                       <th>Run ID</th>
                       <th>Framework</th>
-                      <th>Environment</th>
                       <th>Total Tests</th>
                       <th>Passed</th>
                       <th>Failed</th>
+                      <th>Error</th>
+                      <th>Timed Out</th>
                       <th>Skipped</th>
+                      <th>Flaky</th>
+                      <th>Unknown</th>
+                      <th>Status</th>
                       <th>Action</th>
                     </tr>
                   </thead>
-
+                   
                   <tbody>
-                    {paginatedRuns.map((run, index) => (
-                      <tr
-                        key={`${getProject(run)}-${getRunId(run)}-${index}`}
-                      >
-                        <td>{getProject(run)}</td>
-                        <td>{getRunId(run)}</td>
-                        <td>{run.framework ?? "N/A"}</td>
-                        <td>{run.environment ?? "N/A"}</td>
+                    {paginatedRuns.map((run, index) => {
+                      const totalTests = getNumber(
+                        run.total_tests,
+                        run.total
+                      );
 
-                        <td>
-                          {run.total_tests ?? run.total ?? "N/A"}
-                        </td>
+                      const passed = getNumber(
+                        run.passed,
+                        run.passed_tests
+                      );
 
-                        <td>
-                          {run.passed ?? run.passed_tests ?? 0}
-                        </td>
+                      const failed = getNumber(
+                        run.failed,
+                        run.failed_tests
+                      );
 
-                        <td>
-                          {run.failed ?? run.failed_tests ?? 0}
-                        </td>
+                      const skipped = getNumber(
+                        run.skipped,
+                        run.skipped_tests
+                      );
 
-                        <td>
-                          {run.skipped ?? run.skipped_tests ?? 0}
-                        </td>
+                      const errorCount = getNumber(
+                        run.error,
+                        run.error_tests
+                      );
 
-                        <td>
-                          <button
-                            className="view-button"
-                            onClick={() => viewTestDetails(run)}
-                          >
-                            {isSelected(run)
-                              ? "Hide Tests"
-                              : "View Tests"}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                      const timedOut = getNumber(
+                        run.timed_out,
+                        run.timed_out_tests
+                      );
+
+                      const flaky = getNumber(
+                        run.flaky,
+                        run.flaky_tests
+                      );
+
+                      const unknown = getNumber(
+                        run.unknown,
+                        run.unknown_tests
+                      );
+
+                      const failedOnly = getNumber(
+                        run.failed_only,
+                        Math.max(0, failed - errorCount - timedOut)
+                      );
+
+                      const runStatus =
+                        failedOnly > 0
+                          ? "Failed"
+                          : errorCount > 0
+                            ? "Error"
+                            : timedOut > 0
+                              ? "Timed Out"
+                              : flaky > 0
+                                ? "Flaky"
+                                : totalTests > 0 && passed + skipped >= totalTests
+                                  ? "Passed"
+                                  : "In Progress / Unknown";
+
+                      return (
+                        <tr
+                          key={`${getProject(run)}-${getRunId(run)}-${index}`}
+                        >
+                          <td>{getProject(run)}</td>
+                          <td>{getRunId(run)}</td>
+                          <td>{formatFramework(run.framework ?? "unknown")}</td>
+                          <td>{totalTests}</td>
+                          <td>{passed}</td>
+                          <td>{failedOnly}</td>
+                          <td>{errorCount}</td>
+                          <td>{timedOut}</td>
+                          <td>{skipped}</td>
+                          <td>{flaky}</td>
+                          <td>{unknown}</td>
+                          <td>{runStatus}</td>
+                          <td>
+                            <button
+                              className="view-button"
+                              onClick={() => viewTestDetails(run)}
+                            >
+                              View Tests
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
 
                 </table>
@@ -3777,7 +4398,7 @@ const resetRunFilters = () => {
 
               <p>
                 <strong>Framework:</strong>{" "}
-                {selectedRun.framework ?? "N/A"}
+                {formatFramework(selectedRun.framework)}
               </p>
 
               {detailsLoading && (
@@ -3882,7 +4503,7 @@ const resetRunFilters = () => {
                                   </td>
 
                                   <td>
-                                    {test.retry_count ?? 0}
+                                    {String(test.retry_count ?? 0)}
                                   </td>
 
                                   <td>
@@ -4029,7 +4650,7 @@ const resetRunFilters = () => {
 
                                           <p>
                                             <strong>Retry Count:</strong>{" "}
-                                            {test.retry_count ?? 0}
+                                            {String(test.retry_count ?? 0)}
                                           </p>
 
                                           <div className="failure-message">

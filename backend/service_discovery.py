@@ -48,12 +48,12 @@
         "implementation_status": "planned"
     },
     {
-        "id": "api_automation",
-        "name": "API Automation",
-        "category": "quality_engineering",
-        "required_technologies": ["fastapi"],
-        "description": "Use the platform API automation capability.",
-        "implementation_status": "existing_module"
+    "id": "api_automation",
+    "name": "API Automation",
+    "category": "quality_engineering",
+    "required_technologies": ["fastapi"],
+    "description": "API automation module is planned for development.",
+    "implementation_status": "planned"
     },
     {
         "id": "test_data_intelligence",
@@ -128,11 +128,26 @@ def discover_services(scan_report, dependency_report):
         else:
             compatible.append(result)
 
+        ready_count = sum(
+        1 for service in compatible
+        if service["availability_status"] == "ready"
+    )
+
+    development_required_count = sum(
+        1 for service in compatible
+        if service["availability_status"] == "development_required"
+    )
+
     return {
         "project_name": scan_report.get("project_name"),
         "detected_technologies": sorted(technologies),
+
         "compatible_service_count": len(compatible),
         "unavailable_service_count": len(unavailable),
+
+        "ready_service_count": ready_count,
+        "development_required_count": development_required_count,
+
         "compatible_services": compatible,
         "unavailable_services": unavailable
     }

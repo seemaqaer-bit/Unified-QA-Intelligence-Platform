@@ -40,7 +40,11 @@ def get_active_authorization(conn, project):
 
         if expires_at_value:
 
-            expires_at = datetime.fromisoformat(expires_at_value)
+            try:
+                expires_at = datetime.fromisoformat(expires_at_value)
+            except (TypeError, ValueError):
+                # Invalid expiry must fail closed, just like an expired authorization.
+                expires_at = now
 
             if expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)

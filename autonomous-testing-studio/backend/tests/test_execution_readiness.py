@@ -144,3 +144,24 @@ def test_fill_action_requires_selector_and_value():
 
     assert "MISSING_SELECTOR" in codes
     assert "MISSING_INPUT_VALUE" in codes
+@pytest.mark.parametrize(
+    "action",
+    [
+        ["click", "delete"],
+        {"unexpected": "value"},
+        None,
+        123,
+    ],
+)
+def test_malformed_execution_action_is_blocked(action):
+    result = assess({
+        "execution_steps": [
+            {"action": action},
+            {"action": "expect_visible", "selector": "h1"},
+        ]
+    })
+
+    assert result["ready"] is False
+    assert "UNSUPPORTED_ACTION" in {
+        item["code"] for item in result["blockers"]
+    }

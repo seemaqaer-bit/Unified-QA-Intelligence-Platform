@@ -1,0 +1,397 @@
+
+.api-automation-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 30px;
+}
+
+.api-automation-header,
+.api-result-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.api-automation-header h2,
+.api-config-card h3,
+.api-result-card h3 {
+  margin-top: 0;
+}
+
+.api-automation-header p,
+.api-helper-text {
+  color: var(--text-secondary, #64748b);
+  font-size: 13px;
+}
+
+.api-config-card,
+.api-result-card,
+.api-error-card {
+  padding: 22px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 12px;
+  background: var(--card-bg, #ffffff);
+}
+
+.api-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.api-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.api-form-grid input,
+.api-form-grid select,
+.api-form-grid textarea,
+.api-url-input,
+.api-method-select {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 7px;
+  background: var(--input-bg, #ffffff);
+  color: var(--text-color, #1e293b);
+  font: inherit;
+  box-sizing: border-box;
+}
+
+.api-form-grid textarea {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.api-request-row {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 120px;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.api-execute-button {
+  border: none;
+  border-radius: 7px;
+  padding: 10px 18px;
+  color: white;
+  background: #2563eb;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.api-execute-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.api-bottom-fields {
+  margin-top: 18px;
+}
+
+.api-helper-text {
+  margin-bottom: 0;
+}
+
+.api-error-card {
+  border-color: #ef4444;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.api-error-card p {
+  overflow-wrap: anywhere;
+}
+
+.api-result-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+
+.api-result-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.api-result-grid span {
+  color: var(--text-secondary, #64748b);
+  font-size: 12px;
+}
+
+.api-result-grid strong {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.api-status-badge {
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.api-status-passed {
+  color: #166534;
+  background: #dcfce7;
+}
+
+.api-status-failed {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.api-error-detail,
+.api-details {
+  margin-top: 18px;
+}
+
+.api-error-detail pre,
+.api-details pre {
+  padding: 14px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+  font-size: 12px;
+}
+
+.api-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+@media (max-width: 800px) {
+  .api-form-grid,
+  .api-result-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .api-request-row {
+    grid-template-columns: 90px minmax(0, 1fr);
+  }
+
+  .api-execute-button {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 520px) {
+  .api-form-grid,
+  .api-result-grid,
+  .api-request-row {
+    grid-template-columns: 1fr;
+  }
+}
+/* API response summary */
+
+.api-response-section {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-color, #e2e8f0);
+}
+
+.api-response-section h4 {
+  margin: 0 0 14px;
+  font-size: 16px;
+}
+
+.api-http-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.api-http-summary > div {
+  padding: 15px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 9px;
+  background: var(--card-background, #ffffff);
+}
+
+.api-http-summary span,
+.api-http-summary strong {
+  display: block;
+}
+
+.api-http-summary span {
+  margin-bottom: 7px;
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+}
+
+.api-http-summary strong {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.api-text-success {
+  color: #15803d;
+}
+
+.api-text-danger {
+  color: #dc2626;
+}
+
+/* Request URL */
+
+.api-request-url {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.api-request-url code {
+  padding: 12px;
+  background: var(--input-background, #f1f5f9);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+
+/* Assertion results */
+
+.api-assertions-section {
+  margin-bottom: 24px;
+}
+
+.api-assertion-list {
+  display: grid;
+  gap: 10px;
+}
+
+.api-assertion-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  padding: 13px 15px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 8px;
+}
+
+.api-assertion-item p {
+  margin: 6px 0 0;
+  color: var(--text-secondary, #64748b);
+  font-size: 13px;
+}
+
+.api-assertion-badge {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.api-assertion-passed {
+  color: #15803d;
+  background: #dcfce7;
+}
+
+.api-assertion-failed {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+/* Response body */
+
+.api-response-body-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.api-response-body-heading span {
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+}
+
+.api-response-body {
+  max-height: 450px;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 9px;
+  background: #111827;
+  color: #e5e7eb;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .api-http-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .api-assertion-item {
+    align-items: flex-start;
+  }
+
+  .api-response-body-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.api-assertion-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.api-assertion-values {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.api-assertion-values > div {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.api-assertion-values span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #64748b);
+}
+
+.api-assertion-values code {
+    display: block;
+    padding: 9px;
+    border-radius: 6px;
+    background: var(--input-background, #f1f5f9);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+}
+
+.api-assertion-message {
+    margin-top: 12px !important;
+    line-height: 1.5;
+}
+
+@media (max-width: 600px) {
+    .api-assertion-values {
+        grid-template-columns: 1fr;
+    }
+}
+

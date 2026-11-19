@@ -131,88 +131,49 @@ FAILURE_RULES = [
 FRAMEWORK_INSIGHTS = {
     "playwright": "Review Playwright locator auto-waiting, browser trace, page state and assertion details.",
     "selenium": "Review Selenium WebDriver logs, explicit waits, locator strategy and browser console.",
+    "api": "Review request method, endpoint, headers, authentication, request payload, response status, response body and API assertions.",
 }
 
 import re
 
 
 def _extract_expected_actual(error_text: str):
-    expected_match = re.search(
-        r"Expected:\s*(.*?)\s+(?:Received|Actual):",
-        error_text,
-        re.IGNORECASE | re.DOTALL
-    )
+    patterns = [
+        (
+            r"Expected:\s*(.*?)\s+(?:Received|Actual):\s*(.*?)(?=\s+(?:Timeout:|Call log:)|$)",
+            re.IGNORECASE | re.DOTALL,
+        ),
+        (
+            r"\bexpected\s+(.+?),\s*received\s+(.+?)(?:[.]?\s*)$",
+            re.IGNORECASE | re.DOTALL,
+        ),
+    ]
 
-    actual_match = re.search(
-        r"(?:Received|Actual):\s*(.*?)(?=\s+(?:Timeout:|Call log:)|$)",
-        error_text,
-        re.IGNORECASE | re.DOTALL
-    )
+    for pattern, flags in patterns:
+        match = re.search(pattern, error_text, flags)
 
-    def clean_value(value):
-        if not value:
-            return None
+        if match:
+            expected_value = match.group(1).strip()
+            actual_value = match.group(2).strip()
 
-        value = value.strip()
+            def clean_value(value):
+                value = value.strip().rstrip(".")
 
-        if (
-            len(value) >= 2
-            and value[0] == value[-1]
-            and value[0] in ("'", '"')
-        ):
-            value = value[1:-1]
+                if (
+                    len(value) >= 2
+                    and value[0] == value[-1]
+                    and value[0] in ("'", '"')
+                ):
+                    value = value[1:-1]
 
-        return value or None
+                return value or None
 
-    expected_value = clean_value(
-        expected_match.group(1) if expected_match else None
-    )
+            return clean_value(expected_value), clean_value(actual_value)
 
-    actual_value = clean_value(
-        actual_match.group(1) if actual_match else None
-    )
-
-    return expected_value, actual_value
-import re
+    return None, None
 
 
-def _extract_expected_actual(error_text: str):
-    expected_match = re.search(
-        r"Expected:\s*(.*?)\s+(?:Received|Actual):",
-        error_text,
-        re.IGNORECASE | re.DOTALL
-    )
 
-    actual_match = re.search(
-        r"(?:Received|Actual):\s*(.*?)(?=\s+(?:Timeout:|Call log:)|$)",
-        error_text,
-        re.IGNORECASE | re.DOTALL
-    )
-
-    def clean_value(value):
-        if not value:
-            return None
-
-        value = value.strip()
-
-        if (
-            len(value) >= 2
-            and value[0] == value[-1]
-            and value[0] in ("'", '"')
-        ):
-            value = value[1:-1]
-
-        return value or None
-
-    expected_value = clean_value(
-        expected_match.group(1) if expected_match else None
-    )
-
-    actual_value = clean_value(
-        actual_match.group(1) if actual_match else None
-    )
-
-    return expected_value, actual_value
 
 def analyze_failure(
     error_message: str | None,
@@ -240,6 +201,7 @@ def analyze_failure(
     assertion_indicators = [
         "assertionerror",
         "assertion failed",
+        "validation failed",
         "expected:",
         "received:",
         "actual:",

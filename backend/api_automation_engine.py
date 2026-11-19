@@ -140,6 +140,7 @@ def get_json_path(data: Any, path: str) -> Any:
     return current
 
 
+
 def evaluate_assertion(
     assertion: dict[str, Any],
     response: httpx.Response,
@@ -151,6 +152,10 @@ def evaluate_assertion(
 
     result = {
         "type": assertion_type,
+        "description": "",
+        "expected": None,
+        "actual": None,
+        "operator": None,
         "passed": False,
         "message": "",
     }
@@ -159,11 +164,17 @@ def evaluate_assertion(
         if assertion_type == "status_code":
             expected = assertion["expected"]
             actual = response.status_code
+            operator = "equals"
+
+            description = "Verify HTTP response status code"
             passed = actual == expected
 
         elif assertion_type == "response_time":
             expected = assertion["max_ms"]
             actual = round(response_time_ms, 2)
+            operator = "less_than_or_equal"
+
+            description = "Verify API response time is within the limit"
             passed = actual <= expected
 
         elif assertion_type == "json_schema":
@@ -174,19 +185,25 @@ def evaluate_assertion(
             errors = list(validator.iter_errors(response_json))
 
             passed = len(errors) == 0
-            actual = None
-            expected = "Valid JSON Schema"
-
-            if errors:
-                result["message"] = "; ".join(
+            expected = "Response matches the JSON schema"
+            actual = (
+                "JSON schema validation passed"
+                if passed
+                else "; ".join(
                     error.message for error in errors[:5]
                 )
+            )
+            operator = "schema_validation"
+
+            description = "Validate response body against JSON schema"
 
         elif assertion_type == "json_path":
             path = assertion["path"]
             operator = assertion.get("operator", "equals")
             expected = assertion.get("expected")
             actual = get_json_path(response_json, path)
+
+            description = f"Verify response JSON field: {path}"
 
             if operator == "equals":
                 passed = actual == expected
@@ -200,6 +217,7 @@ def evaluate_assertion(
                 passed = actual < expected
             elif operator == "exists":
                 passed = True
+                expected = "Field exists"
             else:
                 raise ValueError(
                     f"Unsupported JSON path operator: {operator}"
@@ -210,6 +228,8 @@ def evaluate_assertion(
             operator = assertion.get("operator", "equals")
             expected = assertion["expected"]
             actual = response.headers.get(name)
+
+            description = f"Verify response header: {name}"
 
             if operator == "equals":
                 passed = actual == expected
@@ -225,19 +245,59 @@ def evaluate_assertion(
                 f"Unsupported assertion type: {assertion_type}"
             )
 
-        result["passed"] = passed
+        result.update({
+            "description": description,
+            "expected": expected,
+            "actual": actual,
+            "operator": operator,
+            "passed": passed,
+        })
 
-        if not result["message"]:
+        if passed:
             result["message"] = (
-                "Assertion passed" if passed else
-                f"Expected {expected}, received {actual}"
+                "Validation successful: expected and actual "
+                "conditions match."
+            )
+        else:
+            result["message"] = (
+                f"Validation failed: expected {expected}, "
+                f"received {actual}."
             )
 
     except Exception as exc:
         result["passed"] = False
         result["message"] = str(exc)
 
+        if assertion_type == "json_path":
+            result["description"] = (
+                f"Verify response JSON field: "
+                f"{assertion.get('path', 'unknown')}"
+            )
+        elif assertion_type == "header":
+            result["description"] = (
+                f"Verify response header: "
+                f"{assertion.get('name', 'unknown')}"
+            )
+        elif assertion_type == "json_schema":
+            result["description"] = (
+                "Validate response body against JSON schema"
+            )
+        elif assertion_type == "status_code":
+            result["description"] = (
+                "Verify HTTP response status code"
+            )
+        elif assertion_type == "response_time":
+            result["description"] = (
+                "Verify API response time is within the limit"
+            )
+
+        result["expected"] = assertion.get(
+            "expected",
+            assertion.get("max_ms")
+        )
+
     return result
+
 
 
 def execute_api_test(

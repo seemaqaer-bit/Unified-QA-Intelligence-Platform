@@ -1,10 +1,46 @@
-
+﻿
 import { useEffect, useState } from "react";
 import Projects from "./components/Projects";
 import TestCases from "./components/TestCases";
 import Reports from "./components/Reports";
 import ExecutionAuthorization from "./components/ExecutionAuthorization";
+import DOMDiscovery from "./components/DOMDiscovery";
+import Settings from "./components/Settings";
+import { apiFetch } from "./services/apiClient";
+import { API_BASE_URL } from "./config/api";
 
+const EXECUTION_STATUS_CLASSES = Object.freeze({
+  passed: "execution-status-passed",
+  failed: "execution-status-failed",
+  running: "execution-status-running",
+  timed_out: "execution-status-failed",
+  error: "execution-status-failed",
+  skipped: "execution-status-skipped",
+});
+
+function getExecutionStatusClass(status) {
+  const normalizedStatus =
+    typeof status === "string"
+      ? status.trim().toLowerCase().replace(/[\s-]+/g, "_")
+      : "";
+
+  return (
+    EXECUTION_STATUS_CLASSES[normalizedStatus] ||
+    "execution-status-unknown"
+  );
+}
+
+function formatStatusLabel(status) {
+  if (typeof status !== "string" || !status.trim()) {
+    return "Loading";
+  }
+
+  return status
+    .trim()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+}
 
 function App() {
   const [backendStatus, setBackendStatus] = useState("Checking...");
@@ -20,6 +56,7 @@ function App() {
   const [summary, setSummary] = useState({});
   const [dailyTrends, setDailyTrends] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
   // Execution Readiness
   const [executionReadiness, setExecutionReadiness] = useState(null);
@@ -29,9 +66,14 @@ function App() {
   const [executionResult, setExecutionResult] = useState(null);
   const [executionError, setExecutionError] = useState("");
 
+  const totalAcceptanceCriteria = Number(
+    requirementCoverage?.summary?.total_criteria ?? 0
+  );
+
+  const hasAcceptanceCriteria = totalAcceptanceCriteria > 0;
 
   useEffect(() => {
-    fetch("http://127.0.0.1:8010/health")
+    apiFetch("/health")
       .then((response) => {
         if (!response.ok) {
           throw new Error("Backend unavailable");
@@ -42,102 +84,156 @@ function App() {
       .catch(() => setBackendStatus("Disconnected"));
   }, []);
 
-  useEffect(() => {
-  setLoading(true);
+    useEffect(() => {
+    setLoading(true);
 
-  fetch("http://127.0.0.1:8010/api/projects/")
-    .then((response) => {
-      if (!response.ok) {
-        throw new Error("Unable to load projects");
-      }
-      return response.json();
-    })
-    .then((data) => {
-      const projectList = Array.isArray(data) ? data : [];
+    apiFetch("/api/projects/")
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error("Unable to load projects");
+        }
+        return response.json();
+      })
+      .then((data) => {
+        const projectList = Array.isArray(data) ? data : [];
 
-      setProjects(projectList);
+        setProjects(projectList);
 
-      if (projectList.length > 0) {
-        setSelectedProjectId(String(projectList[0].id));
-      }
-    })
-    .catch((error) => {
-      setDashboardError(error.message);
-    })
-    .finally(() => {
-      setLoading(false);
-    });
+        if (projectList.length > 0) {
+          setSelectedProjectId(String(projectList[0].id));
+        }
+      })
+      .catch((error) => {
+        setDashboardError(error.message);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, []);
 
   useEffect(() => {
-  if (!selectedProjectId) return;
+    if (!selectedProjectId) {
+      setRequirements([]);
+      setTestCases([]);
+      setSummary({});
+      setDailyTrends([]);
+      setExecutions([]);
+      setRequirementCoverage(null);
+      setFailureHotspots([]);
+      setHealthReport(null);
+      setDashboardError("");
+      setDashboardLoading(false);
+      return;
+    }
 
-  setLoading(true);
-  setDashboardError("");
+    let active = true;
+    const controller = new AbortController();
+    const projectId = selectedProjectId;
 
-  const projectId = selectedProjectId;
+    setDashboardLoading(true);
+    setDashboardError("");
 
-  const endpoints = [
-    {
-      key: "requirements",
-      url: `http://127.0.0.1:8010/api/projects/${projectId}/requirements/`,
-    },
-    {
-      key: "testCases",
-      url: `http://127.0.0.1:8010/api/projects/${projectId}/test-cases/`,
-    },
-    {
-      key: "overview",
-      url: `http://127.0.0.1:8010/api/projects/${projectId}/analytics/overview`,
-    },
-    {
-      key: "executions",
-      url: `http://127.0.0.1:8010/api/projects/${projectId}/executions/`,
-    },
-    {
-      key: "coverage",
-      url: `http://127.0.0.1:8010/api/projects/${projectId}/analytics/requirement-coverage`,
-    },
-    {
-      key: "hotspots",
-      url: `http://127.0.0.1:8010/api/projects/${projectId}/analytics/failure-hotspots`,
-    },
-    {
-      key: "health",
-      url: `http://127.0.0.1:8010/api/projects/${projectId}/analytics/health-report`,
-    },
-  ];
+    // Clear the previous project's data while the new project loads.
+    setRequirements([]);
+    setTestCases([]);
+    setSummary({});
+    setDailyTrends([]);
+    setExecutions([]);
+    setRequirementCoverage(null);
+    setFailureHotspots([]);
+    setHealthReport(null);
 
-  Promise.all(
-    endpoints.map(async (endpoint) => {
-      const response = await fetch(endpoint.url);
+    const endpoints = [
+      {
+        key: "requirements",
+        url: `/api/projects/${encodeURIComponent(projectId)}/requirements/`,
+      },
+      {
+        key: "testCases",
+        url: `/api/projects/${encodeURIComponent(projectId)}/test-cases/`,
+      },
+      {
+        key: "overview",
+        url: `/api/projects/${encodeURIComponent(projectId)}/analytics/overview`,
+      },
+      {
+        key: "executions",
+        url: `/api/projects/${encodeURIComponent(projectId)}/executions/`,
+      },
+      {
+        key: "coverage",
+        url: `/api/projects/${encodeURIComponent(projectId)}/analytics/requirement-coverage`,
+      },
+      {
+        key: "hotspots",
+        url: `/api/projects/${encodeURIComponent(projectId)}/analytics/failure-hotspots`,
+      },
+      {
+        key: "health",
+        url: `/api/projects/${encodeURIComponent(projectId)}/analytics/health-report`,
+      },
+    ];
 
-      if (!response.ok) {
-        throw new Error(`Failed to load ${endpoint.key}`);
-      }
+    Promise.allSettled(
+      endpoints.map(async (endpoint) => {
+        const response = await apiFetch(endpoint.url, {
+          signal: controller.signal,
+        });
 
-      return [endpoint.key, await response.json()];
-    })
-  )
-    .then((results) => {
-      const data = Object.fromEntries(results);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
 
-      setRequirements(data.requirements?.requirements || []);
-      setTestCases(data.testCases?.test_cases || []);
-      setSummary(data.overview?.summary || {});
-      setDailyTrends(data.overview?.daily_trends || []);
-      setExecutions(data.executions?.executions || []);
+        return [endpoint.key, await response.json()];
+      })
+    )
+      .then((results) => {
+        if (!active) return;
 
-      setRequirementCoverage(data.coverage || null);
-      setFailureHotspots(data.hotspots?.failure_hotspots || []);
-      setHealthReport(data.health || null);
-    })
-    .catch((error) => {
-      setDashboardError(error.message);
-    })
-    .finally(() => {
-      setLoading(false);
-    });
+        const data = {};
+        const failures = [];
+
+        results.forEach((result, index) => {
+          if (result.status === "fulfilled") {
+            const [key, value] = result.value;
+            data[key] = value;
+          } else {
+            failures.push(
+              `${endpoints[index].key}: ${result.reason?.message || "Request failed"}`
+            );
+          }
+        });
+
+        setRequirements(data.requirements?.requirements || []);
+        setTestCases(data.testCases?.test_cases || []);
+        setSummary(data.overview?.summary || {});
+        setDailyTrends(data.overview?.daily_trends || []);
+        setExecutions(data.executions?.executions || []);
+        setRequirementCoverage(data.coverage || null);
+        setFailureHotspots(data.hotspots?.failure_hotspots || []);
+        setHealthReport(data.health || null);
+
+        setDashboardError(
+          failures.length
+            ? `Some dashboard data could not be loaded: ${failures.join("; ")}`
+            : ""
+        );
+      })
+      .catch((error) => {
+        if (active) {
+          setDashboardError(error.message || "Unable to load dashboard data.");
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setDashboardLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [selectedProjectId]);
 
     // Load Execution Readiness
@@ -153,8 +249,8 @@ function App() {
       setReadinessError("");
 
       try {
-        const response = await fetch(
-          `http://127.0.0.1:8010/api/projects/${selectedProjectId}/execution-readiness/`,
+        const response = await apiFetch(
+          `/api/projects/${encodeURIComponent(selectedProjectId)}/execution-readiness/`,
           { signal: controller.signal }
         );
 
@@ -189,8 +285,8 @@ function App() {
   setExecutionResult(null);
 
   try {
-    const response = await fetch(
-      `http://127.0.0.1:8010/api/projects/${selectedProjectId}/test-cases/${testCaseId}/execute`,
+    const response = await apiFetch(
+      `/api/projects/${encodeURIComponent(selectedProjectId)}/test-cases/${encodeURIComponent(testCaseId)}/execute`,
       {
         method: "POST",
         headers: {
@@ -216,8 +312,8 @@ function App() {
     setExecutionResult(data);
 
     // Refresh execution readiness after the run.
-    const readinessResponse = await fetch(
-      `http://127.0.0.1:8010/api/projects/${selectedProjectId}/execution-readiness/`
+    const readinessResponse = await apiFetch(
+      `/api/projects/${encodeURIComponent(selectedProjectId)}/execution-readiness/`
     );
 
     if (readinessResponse.ok) {
@@ -236,6 +332,7 @@ function App() {
     "Requirements",
     "Test Cases",
     "Test Execution",
+    "DOM Discovery",
     "Reports",
     "Settings",
   ];
@@ -492,9 +589,39 @@ function App() {
                 </section>
               )}
             </>
+         ) : activePage === "DOM Discovery" ? (
+          <DOMDiscovery projectId={selectedProjectId} />
+         ) : activePage === "Settings" ? (
+          <Settings backendStatus={backendStatus} />
          ) : activePage === "Dashboard" ? (
 
           <>
+            {loading && projects.length === 0 && (
+              <section className="workspace-card" role="status">
+                Loading projects...
+              </section>
+            )}
+
+            {dashboardLoading && (
+              <section className="workspace-card" role="status">
+                Loading dashboard data for the selected project...
+              </section>
+            )}
+
+            {dashboardError && (
+              <section className="workspace-card" role="alert">
+                <h3>Dashboard Data Notice</h3>
+                <p>{dashboardError}</p>
+              </section>
+            )}
+
+            {projects.length === 0 && !loading && !dashboardError && (
+              <section className="workspace-card">
+                <h3>No Projects Available</h3>
+                <p>Create a project to view its quality metrics and analytics.</p>
+              </section>
+            )}
+
             <section className="welcome">
               <div>
                 <p className="eyebrow">WELCOME TO YOUR WORKSPACE</p>
@@ -514,7 +641,7 @@ function App() {
                 <strong className={backendStatus === "healthy" ? "online" : "offline"}>
                   {backendStatus}
                 </strong>
-                <small>127.0.0.1:8010</small>
+                <small>{API_BASE_URL.replace(/^https?:\/\//, "")}</small>
               </article>
 
               <article className="status-card">
@@ -569,7 +696,9 @@ function App() {
                   >
                     <div className="circle-chart-inner">
                       <strong>
-                        {requirementCoverage?.summary?.linked_coverage_percent ?? 0}%
+                       {hasAcceptanceCriteria
+                        ? `${requirementCoverage?.summary?.linked_coverage_percent ?? 0}%`
+                        : "—"}
                       </strong>
                       <small>Linked</small>
                     </div>
@@ -577,8 +706,14 @@ function App() {
 
                   <h3>Requirement Coverage</h3>
                   <p>
-                    {requirementCoverage?.summary?.linked_criteria ?? 0} of{" "}
-                    {requirementCoverage?.summary?.total_criteria ?? 0} criteria linked
+                    {hasAcceptanceCriteria ? (
+                      <>
+                        {requirementCoverage?.summary?.linked_criteria ?? 0} of{" "}
+                        {totalAcceptanceCriteria} criteria linked
+                      </>
+                    ) : (
+                      "No acceptance criteria defined"
+                    )}
                   </p>
                 </div>
 
@@ -600,7 +735,9 @@ function App() {
                   >
                     <div className="circle-chart-inner">
                       <strong>
-                        {requirementCoverage?.summary?.approved_coverage_percent ?? 0}%
+                        {hasAcceptanceCriteria
+                        ? `${requirementCoverage?.summary?.approved_coverage_percent ?? 0}%`
+                        : "—"}
                       </strong>
                       <small>Approved</small>
                     </div>
@@ -608,8 +745,14 @@ function App() {
 
                   <h3>Approved Coverage</h3>
                   <p>
-                    {requirementCoverage?.summary?.approved_covered_criteria ?? 0} of{" "}
-                    {requirementCoverage?.summary?.total_criteria ?? 0} criteria approved
+                    {hasAcceptanceCriteria ? (
+                      <>
+                        {requirementCoverage?.summary?.approved_covered_criteria ?? 0} of{" "}
+                        {totalAcceptanceCriteria} criteria approved
+                      </>
+                    ) : (
+                      "No acceptance criteria defined"
+                    )}
                   </p>
                 </div>
 
@@ -706,32 +849,36 @@ function App() {
                     {requirement.requirement_key} - {requirement.title}
                   </h4>
 
-                  {requirement.criteria.map((criterion) => (
-                    <div className="criterion-row" key={criterion.criterion_id}>
-                      <div className="criterion-information">
-                        <strong>{criterion.criterion_key}</strong>
-                        <p>{criterion.description}</p>
-                        <small>
-                          Linked: {criterion.linked_test_cases} |
-                          Approved: {criterion.approved_test_cases} |
-                          Pending: {criterion.pending_test_cases} |
-                          Rejected: {criterion.rejected_test_cases}
-                        </small>
-                      </div>
+                  {Array.isArray(requirement.criteria) && requirement.criteria.length > 0 ? (
+                      requirement.criteria.map((criterion) => (
+                        <div className="criterion-row" key={criterion.criterion_id}>
+                          <div className="criterion-information">
+                            <strong>{criterion.criterion_key}</strong>
+                            <p>{criterion.description}</p>
+                            <small>
+                              Linked: {criterion.linked_test_cases} |
+                              Approved: {criterion.approved_test_cases} |
+                              Pending: {criterion.pending_test_cases} |
+                              Rejected: {criterion.rejected_test_cases}
+                            </small>
+                          </div>
 
-                      <span
-                        className={`coverage-status ${
-                          criterion.coverage_status === "covered"
-                            ? "coverage-approved"
-                            : "coverage-pending"
-                        }`}
-                      >
-                        {criterion.coverage_status === "covered"
-                          ? "Covered"
-                          : "Needs Review"}
-                      </span>
-                    </div>
-                  ))}
+                          <span
+                            className={`coverage-status ${
+                              criterion.coverage_status === "covered"
+                                ? "coverage-approved"
+                                : "coverage-pending"
+                            }`}
+                          >
+                            {criterion.coverage_status === "covered"
+                              ? "Covered"
+                              : "Needs Review"}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="note">No acceptance criteria defined for this requirement.</p>
+                    )}
                 </div>
               ))
             )}
@@ -767,9 +914,116 @@ function App() {
             <div className="health-overall">
               <strong>Overall QA Status</strong>
               <span className="coverage-status coverage-pending">
-                {healthReport?.overall_status || "Loading"}
+                {formatStatusLabel(healthReport?.overall_status)}
               </span>
             </div>
+          </section>
+
+          {/* Recent Test Executions */}
+          <section className="workspace-card">
+            <h2>Recent Test Executions</h2>
+            <p className="note">
+              Latest execution records for the selected project.
+            </p>
+
+            {executions.length === 0 ? (
+              <p>No execution history is available for this project.</p>
+            ) : (
+              <div className="dashboard-executions-list">
+                {executions.slice(0, 5).map((execution) => (
+                  <article
+                    className="dashboard-execution-row"
+                    key={execution.execution_id}
+                  >
+                    <div className="dashboard-execution-heading">
+                      <div>
+                        <strong>
+                          {execution.execution_name ||
+                            `Execution #${execution.execution_id}`}
+                        </strong>
+                        <small>
+                          Execution ID: {execution.execution_id}
+                        </small>
+                      </div>
+
+                      <span
+                        className={`coverage-status ${getExecutionStatusClass(
+                          execution.status
+                        )}`}
+                      >
+                        {execution.status || "Unknown"}
+                      </span>
+                    </div>
+
+                    <div className="dashboard-execution-metadata">
+                      <span>
+                        Engine: {execution.execution_engine || "Unknown"}
+                      </span>
+                      <span>
+                        Source: {execution.execution_source || "Unknown"}
+                      </span>
+                      <span>
+                        Created: {execution.created_at || "Not available"}
+                      </span>
+                    </div>
+
+                    <div className="dashboard-trend-counts">
+                      <span>Total: {execution.total_test_cases ?? 0}</span>
+                      <span>Passed: {execution.passed_count ?? 0}</span>
+                      <span>Failed: {execution.failed_count ?? 0}</span>
+                      <span>Timed out: {execution.timed_out_count ?? 0}</span>
+                      <span>Errors: {execution.error_count ?? 0}</span>
+                      <span>Skipped: {execution.skipped_count ?? 0}</span>
+                    </div>
+
+                    <div className="dashboard-execution-metadata">
+                      <span>Attempts: {execution.attempt_count ?? 1}</span>
+                      <span>Retries: {execution.retry_count ?? 0}</span>
+                      <span>
+                        Flaky: {execution.flaky ? "Yes" : "No"}
+                      </span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Daily Execution Trends */}
+          <section className="workspace-card">
+            <h2>Daily Execution Trends</h2>
+            <p className="note">
+              Execution activity and test-result distribution from the
+              selected project's analytics period.
+            </p>
+
+            {dailyTrends.length === 0 ? (
+              <p>No daily execution trend data available for this project.</p>
+            ) : (
+              <div className="dashboard-trends-list">
+                {dailyTrends.map((day) => (
+                  <article
+                    className="dashboard-trend-row"
+                    key={day.execution_date}
+                  >
+                    <div className="dashboard-trend-heading">
+                      <strong>{day.execution_date}</strong>
+                      <small>
+                        {day.execution_count ?? 0} executions |{" "}
+                        {day.test_count ?? 0} test results
+                      </small>
+                    </div>
+
+                    <div className="dashboard-trend-counts">
+                      <span>Passed: {day.passed_count ?? 0}</span>
+                      <span>Failed: {day.failed_count ?? 0}</span>
+                      <span>Timed out: {day.timed_out_count ?? 0}</span>
+                      <span>Errors: {day.error_count ?? 0}</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Failure Hotspots */}
@@ -781,8 +1035,36 @@ function App() {
               <span>Identified failure hotspots</span>
             </div>
 
-            {failureHotspots.length === 0 && (
+            {failureHotspots.length === 0 ? (
               <p>No failure hotspots recorded for this project.</p>
+            ) : (
+              <div className="dashboard-hotspots-list">
+                {failureHotspots.map((hotspot, index) => (
+                  <article
+                    className="dashboard-hotspot-row"
+                    key={`${hotspot.test_case_id ?? hotspot.test_case_title ?? "unknown"}-${hotspot.last_failure_at ?? index}`}
+                  >
+                    <div className="dashboard-hotspot-heading">
+                      <strong>
+                        {hotspot.test_case_title || "Unknown test case"}
+                      </strong>
+                      <span>
+                        {hotspot.failure_count ?? 0} total failures
+                      </span>
+                    </div>
+
+                    <div className="dashboard-trend-counts">
+                      <span>Failed: {hotspot.failed_count ?? 0}</span>
+                      <span>Timed out: {hotspot.timed_out_count ?? 0}</span>
+                      <span>Errors: {hotspot.error_count ?? 0}</span>
+                    </div>
+
+                    <small>
+                      Last failure: {hotspot.last_failure_at || "Not available"}
+                    </small>
+                  </article>
+                ))}
+              </div>
             )}
           </section>
 
@@ -801,3 +1083,4 @@ function App() {
 }
 
 export default App;
+

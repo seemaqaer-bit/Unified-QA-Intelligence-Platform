@@ -1,7 +1,66 @@
-﻿import re
+﻿
+import re
+
+
+def _extract_acceptance_criteria(criteria_text: str) -> list:
+    """Extract explicitly documented acceptance criteria."""
+
+    if not criteria_text or not criteria_text.strip():
+        return []
+
+    criteria = []
+    current_scenario = []
+
+    def flush_scenario():
+        if current_scenario:
+            criteria.append(" ".join(current_scenario).strip())
+            current_scenario.clear()
+
+    for raw_line in criteria_text.splitlines():
+
+        line = raw_line.strip()
+
+        if not line:
+            continue
+
+        # Numbered, bullet and AC-labelled criteria.
+        match = re.match(
+            r"^(?:(?:\d+[\.\)])|[-*•])\s+(.+)$",
+            line
+        )
+
+        if not match:
+            match = re.match(
+                r"^AC\s*\d+\s*:\s*(.+)$",
+                line,
+                re.IGNORECASE
+            )
+
+        if match:
+            flush_scenario()
+            criteria.append(match.group(1).strip())
+            continue
+
+        # Preserve Given-When-Then scenarios as one criterion.
+        if re.match(
+            r"^(Given|When|Then|And|But)\b",
+            line,
+            re.IGNORECASE
+        ):
+            current_scenario.append(line)
+            continue
+
+        # Preserve continuation lines within a scenario.
+        if current_scenario:
+            current_scenario.append(line)
+
+    flush_scenario()
+
+    return criteria
 
 
 def extract_requirements(document_text: str) -> list:
+
     if not document_text or not document_text.strip():
         return []
 
@@ -45,16 +104,9 @@ def extract_requirements(document_text: str) -> list:
         criteria = []
 
         if criteria_match:
-            criteria_text = criteria_match.group(1)
-
-            criteria = [
-                match.group(1).strip()
-                for match in re.finditer(
-                    r"^\s*\d+[\.\)]\s*(.+)",
-                    criteria_text,
-                    re.MULTILINE
-                )
-            ]
+            criteria = _extract_acceptance_criteria(
+                criteria_match.group(1)
+            )
 
         requirements.append({
             "requirement_key": id_match.group(1).strip(),

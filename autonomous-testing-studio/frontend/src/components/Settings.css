@@ -1,0 +1,115 @@
+.settings-page {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+
+.settings-heading h2 {
+  margin: 8px 0;
+  font-size: 23px;
+}
+
+.settings-heading > p:last-child {
+  max-width: 720px;
+  color: #64748b;
+  line-height: 1.6;
+  font-size: 14px;
+}
+
+.settings-section {
+  display: grid;
+  gap: 14px;
+}
+
+.settings-section > h3,
+.settings-note h3 {
+  margin: 0;
+  color: #182230;
+  font-size: 17px;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.settings-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid #e5eaf2;
+  border-radius: 13px;
+  background: #fff;
+}
+
+.settings-label {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.settings-card strong {
+  color: #182230;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.settings-card p,
+.settings-note p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.settings-wide-card {
+  width: 100%;
+}
+
+.settings-endpoint {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 14px !important;
+}
+
+.settings-status-connected,
+.settings-security-status {
+  color: #047857 !important;
+}
+
+.settings-status-disconnected {
+  color: #b91c1c !important;
+}
+
+.settings-status-checking {
+  color: #a16207 !important;
+}
+
+.settings-note {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid #e5eaf2;
+  border-radius: 13px;
+  background: #fff;
+}
+
+@media (max-width: 900px) {
+  .settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-card,
+  .settings-note {
+    padding: 16px;
+  }
+}

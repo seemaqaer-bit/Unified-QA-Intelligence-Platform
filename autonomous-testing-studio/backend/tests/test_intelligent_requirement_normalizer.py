@@ -228,4 +228,48 @@ def test_invalid_acceptance_criterion_is_rejected():
                 "acceptance_criteria": [""]
             }
         ])
-        
+
+@pytest.mark.parametrize(
+    "criteria_text, expected",
+    [
+        (
+            "1. User can log in.\n2. Invalid credentials are rejected.",
+            [
+                "User can log in.",
+                "Invalid credentials are rejected."
+            ]
+        ),
+        (
+            "- User can log in.\n- Invalid credentials are rejected.",
+            [
+                "User can log in.",
+                "Invalid credentials are rejected."
+            ]
+        ),
+        (
+            "AC1: User can log in.\nAC2: Invalid credentials are rejected.",
+            [
+                "User can log in.",
+                "Invalid credentials are rejected."
+            ]
+        ),
+        (
+            "Given a registered user\n"
+            "When valid credentials are entered\n"
+            "Then login succeeds",
+            [
+                "Given a registered user When valid credentials are entered Then login succeeds"
+            ]
+        )
+    ]
+)
+def test_structured_acceptance_criteria_formats(
+    criteria_text,
+    expected
+):
+    from backend.services.requirement_extractor import (
+        _extract_acceptance_criteria
+    )
+
+    assert _extract_acceptance_criteria(criteria_text) == expected
+       

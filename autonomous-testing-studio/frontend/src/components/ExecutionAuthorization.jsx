@@ -1,7 +1,8 @@
 
 import { useEffect, useState } from "react";
+import { apiFetch } from "../services/apiClient";
 
-const API_URL = "http://127.0.0.1:8010";
+
 
 function ExecutionAuthorization({ projectId, onAuthorizationChange }) {
   const [authorizations, setAuthorizations] = useState([]);
@@ -30,8 +31,8 @@ function ExecutionAuthorization({ projectId, onAuthorizationChange }) {
     }
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${projectId}/authorizations/`
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(projectId)}/authorizations/`
       );
 
       if (!response.ok) {
@@ -61,8 +62,8 @@ function ExecutionAuthorization({ projectId, onAuthorizationChange }) {
     setMessage("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${projectId}/authorizations/`,
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(projectId)}/authorizations/`,
         {
           method: "POST",
           headers: {
@@ -113,8 +114,8 @@ function ExecutionAuthorization({ projectId, onAuthorizationChange }) {
     setMessage("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${projectId}/authorizations/${activationId}/activate`,
+      const response = await apiFetch(
+        `/api/projects/${encodeURIComponent(projectId)}/authorizations/${encodeURIComponent(activationId)}/activate`,
         {
           method: "POST",
           headers: {
@@ -172,8 +173,8 @@ function ExecutionAuthorization({ projectId, onAuthorizationChange }) {
   setMessage("");
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/projects/${projectId}/authorizations/${revocationId}/revoke`,
+    const response = await apiFetch(
+      `/api/projects/${encodeURIComponent(projectId)}/authorizations/${encodeURIComponent(revocationId)}/revoke`,
       {
         method: "POST",
         headers: {
@@ -214,8 +215,8 @@ const loadAuthorizationHistory = async (authorizationId) => {
   setError("");
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/projects/${projectId}/authorizations/${authorizationId}/history`
+    const response = await apiFetch(
+      `/api/projects/${encodeURIComponent(projectId)}/authorizations/${encodeURIComponent(authorizationId)}/history`
     );
 
     const data = await response.json();
