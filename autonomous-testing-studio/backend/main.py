@@ -15,7 +15,8 @@ from backend.routers.test_execution import router as test_execution_router
 from backend.routers.execution_history import router as execution_history_router
 from backend.routers.execution_analytics import router as execution_analytics_router
 from backend.routers.javascript_scripts import router as javascript_scripts_router
-
+from backend.routers.authentication import router as authentication_router
+from backend.routers.user_management import router as user_management_router
 
 
 @asynccontextmanager
@@ -38,6 +39,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(authentication_router)
+app.include_router(user_management_router)
 app.include_router(projects_router)
 app.include_router(documents_router)
 app.include_router(requirements_router)
@@ -50,6 +53,8 @@ app.include_router(execution_steps_router)
 app.include_router(test_execution_router)
 app.include_router(execution_history_router)
 app.include_router(execution_analytics_router)
+
+
 
 
 

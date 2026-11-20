@@ -9,6 +9,8 @@ from backend.migrate_execution_steps import migrate as migrate_execution_steps
 from backend.migrate_project_authorization import migrate as migrate_project_authorization
 from backend.migrate_javascript_scripts import migrate as migrate_javascript_scripts
 from backend.migrate_javascript_execution_metadata import migrate as migrate_javascript_execution_metadata
+from backend.migrate_user_authentication import migrate as migrate_user_authentication
+from backend.migrate_login_rate_limits import migrate as migrate_login_rate_limits
 
 
 MIGRATIONS = [
@@ -20,7 +22,10 @@ MIGRATIONS = [
     ("006", "Project authorization", migrate_project_authorization),
     ("007", "JavaScript scripts", migrate_javascript_scripts),
     ("008", "JavaScript execution metadata", migrate_javascript_execution_metadata),
-]
+    ("009", "User authentication and authorization", migrate_user_authentication),
+    ("010", "Login rate limiting", migrate_login_rate_limits),
+    
+    ]
 
 
 def initialize_migration_tracking():

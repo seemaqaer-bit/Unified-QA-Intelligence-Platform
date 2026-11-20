@@ -11,7 +11,8 @@ import backend.migrate_test_case_review_history as review_history
 import backend.migrate_test_case_traceability as traceability
 import backend.migrate_javascript_scripts as javascript_scripts
 import backend.migrate_javascript_execution_metadata as javascript_metadata
-
+import backend.migrate_user_authentication as user_authentication
+import backend.migrate_login_rate_limits as login_rate_limits
 
 EXPECTED_VERSIONS = [
     "001",
@@ -22,6 +23,8 @@ EXPECTED_VERSIONS = [
     "006",
     "007",
     "008",
+    "009",
+    "010",
 ]
 
 
@@ -108,6 +111,12 @@ def test_application_startup_uses_isolated_database(
             "project_test_authorizations",
             "javascript_test_scripts",
             "javascript_execution_metadata",
+            "users",
+            "user_sessions",
+            "project_memberships",
+            "user_invitations",
+            "security_audit_events",
+            "login_rate_limit_attempts",
         }
 
         actual_tables = {
