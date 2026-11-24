@@ -17,6 +17,7 @@ from backend.routers.execution_analytics import router as execution_analytics_ro
 from backend.routers.javascript_scripts import router as javascript_scripts_router
 from backend.routers.authentication import router as authentication_router
 from backend.routers.user_management import router as user_management_router
+from backend.auth.config import AUTH_SETTINGS
 
 
 @asynccontextmanager
@@ -33,7 +34,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:5173"],
+    allow_origins=[AUTH_SETTINGS.frontend_base_url],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

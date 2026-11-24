@@ -1,12 +1,11 @@
-
+﻿
 import sqlite3
 import shutil
-from pathlib import Path
+from backend.database import configured_database_path
 
 
-BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "autonomous_testing_studio.db"
-BACKUP_PATH = BASE_DIR / "autonomous_testing_studio_pre_js_execution_metadata_backup.db"
+DB_PATH = configured_database_path()
+BACKUP_PATH = DB_PATH.with_name("autonomous_testing_studio_pre_js_execution_metadata_backup.db")
 
 
 def migrate():

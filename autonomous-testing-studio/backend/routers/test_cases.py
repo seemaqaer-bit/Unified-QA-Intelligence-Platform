@@ -84,6 +84,9 @@ def generate_for_requirement(project_id: int, requirement_id: int):
 
         requirement_data = dict(requirement)
         criteria_data = [dict(row) for row in criteria]
+        criteria_by_id = {
+            item["id"]: item for item in criteria_data
+        }
 
         try:
             generated_cases = generate_test_cases(
@@ -93,27 +96,54 @@ def generate_for_requirement(project_id: int, requirement_id: int):
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-        
         inserted_cases = []
         updated_cases = []
         skipped_cases = []
+        seen_scenario_keys = set()
 
         for case in generated_cases:
-            criterion = next(
-                (
-                    item for item in criteria_data
-                    if item["criterion_key"] == case["criterion_key"]
-                ),
-                None
-            )
+            criterion_id = case.get("criterion_id")
+            scenario_code = case.get("scenario_code")
+
+            if (
+                not isinstance(criterion_id, int)
+                or isinstance(criterion_id, bool)
+                or not isinstance(scenario_code, str)
+                or not scenario_code.strip()
+            ):
+                skipped_cases.append({
+                    "title": case.get("title"),
+                    "criterion_id": criterion_id,
+                    "scenario_code": scenario_code,
+                    "reason": "Missing or invalid scenario identity."
+                })
+                continue
+
+            criterion = criteria_by_id.get(criterion_id)
 
             if not criterion:
                 skipped_cases.append({
                     "title": case.get("title"),
-                    "criterion_key": case.get("criterion_key"),
+                    "criterion_id": criterion_id,
+                    "scenario_code": scenario_code,
                     "reason": "No matching acceptance criterion found."
                 })
                 continue
+
+            scenario_key = f"v1:{scenario_code.strip()}"
+
+            scenario_identity = (criterion_id, scenario_key)
+
+            if scenario_identity in seen_scenario_keys:
+                skipped_cases.append({
+                    "title": case.get("title"),
+                    "criterion_id": criterion_id,
+                    "scenario_key": scenario_key,
+                    "reason": "Duplicate scenario in this generation request."
+                })
+                continue
+
+            seen_scenario_keys.add(scenario_identity)
 
             existing = conn.execute("""
                 SELECT id, title, review_status
@@ -121,14 +151,14 @@ def generate_for_requirement(project_id: int, requirement_id: int):
                 WHERE project_id = ?
                   AND requirement_id = ?
                   AND acceptance_criterion_id = ?
-                  AND test_type = ?
+                  AND scenario_key = ?
                 ORDER BY id DESC
                 LIMIT 1
             """, (
                 project_id,
                 requirement_id,
-                criterion["id"],
-                case["test_type"]
+                criterion_id,
+                scenario_key
             )).fetchone()
 
             if existing:
@@ -137,6 +167,7 @@ def generate_for_requirement(project_id: int, requirement_id: int):
                         "id": existing["id"],
                         "title": existing["title"],
                         "review_status": existing["review_status"],
+                        "scenario_key": scenario_key,
                         "reason": "Reviewed test case was preserved."
                     })
                     continue
@@ -164,8 +195,9 @@ def generate_for_requirement(project_id: int, requirement_id: int):
                 updated_cases.append({
                     "id": existing["id"],
                     "title": case["title"],
-                    "criterion_key": case["criterion_key"],
+                    "criterion_key": criterion["criterion_key"],
                     "test_type": case["test_type"],
+                    "scenario_key": scenario_key,
                     "review_status": "pending"
                 })
                 continue
@@ -175,6 +207,7 @@ def generate_for_requirement(project_id: int, requirement_id: int):
                     project_id,
                     requirement_id,
                     acceptance_criterion_id,
+                    scenario_key,
                     title,
                     preconditions,
                     test_steps,
@@ -185,11 +218,12 @@ def generate_for_requirement(project_id: int, requirement_id: int):
                     priority,
                     review_status
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, 'pending')
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, 'pending')
             """, (
                 project_id,
                 requirement_id,
-                criterion["id"],
+                criterion_id,
+                scenario_key,
                 case["title"],
                 case["preconditions"],
                 json.dumps(case["test_steps"]),
@@ -202,8 +236,9 @@ def generate_for_requirement(project_id: int, requirement_id: int):
             inserted_cases.append({
                 "id": cursor.lastrowid,
                 "title": case["title"],
-                "criterion_key": case["criterion_key"],
+                "criterion_key": criterion["criterion_key"],
                 "test_type": case["test_type"],
+                "scenario_key": scenario_key,
                 "review_status": "pending"
             })
 
@@ -218,9 +253,6 @@ def generate_for_requirement(project_id: int, requirement_id: int):
             "updated_cases": updated_cases,
             "skipped_cases": skipped_cases
         }
-
-
-
 @router.get("/")
 def list_test_cases(
     project_id: int,

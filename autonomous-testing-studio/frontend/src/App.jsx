@@ -1,12 +1,17 @@
 ﻿
 import { useEffect, useState } from "react";
+import Login from "./components/Login";
 import Projects from "./components/Projects";
 import TestCases from "./components/TestCases";
 import Reports from "./components/Reports";
 import ExecutionAuthorization from "./components/ExecutionAuthorization";
 import DOMDiscovery from "./components/DOMDiscovery";
 import Settings from "./components/Settings";
-import { apiFetch } from "./services/apiClient";
+import {
+  apiFetch,
+  setCsrfToken,
+  clearCsrfToken,
+} from "./services/apiClient";
 import { API_BASE_URL } from "./config/api";
 
 const EXECUTION_STATUS_CLASSES = Object.freeze({
@@ -44,6 +49,10 @@ function formatStatusLabel(status) {
 
 function App() {
   const [backendStatus, setBackendStatus] = useState("Checking...");
+  const [authStatus, setAuthStatus] = useState("checking");
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authError, setAuthError] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
   const [activePage, setActivePage] = useState("Dashboard");
   const [requirementCoverage, setRequirementCoverage] = useState(null);
   const [failureHotspots, setFailureHotspots] = useState([]);
@@ -72,7 +81,7 @@ function App() {
 
   const hasAcceptanceCriteria = totalAcceptanceCriteria > 0;
 
-  useEffect(() => {
+    useEffect(() => {
     apiFetch("/health")
       .then((response) => {
         if (!response.ok) {
@@ -84,32 +93,139 @@ function App() {
       .catch(() => setBackendStatus("Disconnected"));
   }, []);
 
-    useEffect(() => {
-    setLoading(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
 
-    apiFetch("/api/projects/")
+    const verifySession = async () => {
+      clearCsrfToken();
+
+      try {
+        const sessionResponse = await apiFetch("/api/auth/me", {
+          signal: controller.signal,
+        });
+
+        if (sessionResponse.status === 401) {
+          if (active) {
+            setCurrentUser(null);
+            setAuthStatus("unauthenticated");
+          }
+          return;
+        }
+
+        if (!sessionResponse.ok) {
+          throw new Error("Session verification failed.");
+        }
+
+        const userData = await sessionResponse.json();
+
+        const csrfResponse = await apiFetch("/api/auth/csrf", {
+          method: "POST",
+          signal: controller.signal,
+        });
+
+        if (csrfResponse.status === 401) {
+          if (active) {
+            clearCsrfToken();
+            setCurrentUser(null);
+            setAuthStatus("unauthenticated");
+          }
+          return;
+        }
+
+        if (!csrfResponse.ok) {
+          throw new Error("CSRF token recovery failed.");
+        }
+
+        const csrfData = await csrfResponse.json();
+
+        if (
+          typeof csrfData.csrf_token !== "string" ||
+          !csrfData.csrf_token.trim()
+        ) {
+          throw new Error("Invalid CSRF token response.");
+        }
+
+        if (active) {
+          setCsrfToken(csrfData.csrf_token);
+          setCurrentUser(userData.user ?? userData);
+          setAuthError("");
+          setAuthStatus("authenticated");
+        }
+      } catch (error) {
+        if (error.name === "AbortError") {
+          return;
+        }
+
+        if (active) {
+          clearCsrfToken();
+          setCurrentUser(null);
+          setAuthError("Unable to verify your session. Please try again.");
+          setAuthStatus("error");
+        }
+      }
+    };
+
+    verifySession();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+    }, []);
+
+        useEffect(() => {
+    if (authStatus !== "authenticated") {
+      setProjects([]);
+      setSelectedProjectId("");
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    setLoading(true);
+    setDashboardError("");
+
+    apiFetch("/api/projects/", {
+      signal: controller.signal,
+    })
       .then((response) => {
         if (!response.ok) {
           throw new Error("Unable to load projects");
         }
+
         return response.json();
       })
       .then((data) => {
+        if (!active) return;
+
         const projectList = Array.isArray(data) ? data : [];
 
         setProjects(projectList);
 
         if (projectList.length > 0) {
           setSelectedProjectId(String(projectList[0].id));
+        } else {
+          setSelectedProjectId("");
         }
       })
       .catch((error) => {
+        if (!active || error.name === "AbortError") return;
         setDashboardError(error.message);
       })
       .finally(() => {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       });
-  }, []);
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [authStatus]);
 
   useEffect(() => {
     if (!selectedProjectId) {
@@ -326,6 +442,37 @@ function App() {
     setExecutingTestCaseId(null);
   }
   }
+  const handleLogout = async () => {
+  if (loggingOut) return;
+
+  setLoggingOut(true);
+  setDashboardError("");
+
+  try {
+    const response = await apiFetch("/api/auth/logout", {
+      method: "POST",
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        data.detail || "Unable to sign out. Please try again."
+      );
+    }
+
+    clearCsrfToken();
+    setCurrentUser(null);
+    setAuthError("");
+    setAuthStatus("unauthenticated");
+  } catch (error) {
+    setDashboardError(
+      error.message || "Logout failed. Please try again."
+    );
+  } finally {
+    setLoggingOut(false);
+  }
+  };
   const navigationItems = [
     "Dashboard",
     "Projects",
@@ -336,6 +483,44 @@ function App() {
     "Reports",
     "Settings",
   ];
+
+    if (authStatus === "checking") {
+    return (
+      <div className="auth-screen">
+        <p>Checking your session...</p>
+      </div>
+    );
+  }
+
+  if (authStatus === "error") {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <h2>Authentication Error</h2>
+          <p>{authError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === "unauthenticated") {
+    return (
+      <Login
+        onLoginSuccess={(user, csrfToken) => {
+          setCsrfToken(csrfToken);
+          setCurrentUser(user);
+          setAuthError("");
+          setAuthStatus("authenticated");
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app">
@@ -389,7 +574,20 @@ function App() {
                 )}
               </select>
 
-              <div className="profile">QA Workspace</div>
+              <div className="profile-actions">
+                <div className="profile">
+                  {currentUser?.display_name || currentUser?.email || "User"}
+                </div>
+
+                <button
+                  type="button"
+                  className="logout-button"
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                >
+                  {loggingOut ? "Signing out..." : "Logout"}
+                </button>
+              </div>
             </div>
         </header>
 

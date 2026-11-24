@@ -1,5 +1,224 @@
 import json
+import math
 from pathlib import Path
+MAX_SUITE_DEPTH = 50
+MAX_SUITE_COUNT = 10_000
+MAX_TEST_COUNT = 50_000
+
+
+class InvalidPlaywrightReportError(ValueError):
+    """Raised when uploaded Playwright JSON has an invalid structure."""
+
+
+def validate_report_structure(report):
+    """Validate all nested structures consumed by the report parser."""
+
+    def require_list(value, label):
+        if not isinstance(value, list):
+            raise InvalidPlaywrightReportError(
+                f"{label} must be a list."
+            )
+
+    def require_optional_string(obj, key, label):
+        value = obj.get(key)
+        if value is not None and not isinstance(value, str):
+            raise InvalidPlaywrightReportError(
+                f"{label}.{key} must be a string."
+            )
+
+    def require_optional_nonnegative_integer(obj, key, label):
+        value = obj.get(key)
+        if value is not None and (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+            or value > 2_147_483_647
+        ):
+            raise InvalidPlaywrightReportError(
+                f"{label}.{key} must be a non-negative integer "
+                "within the supported range."
+            )
+    suite_count = 0
+    test_count = 0
+
+    def validate_suite(suite, depth=1):
+        nonlocal suite_count, test_count
+        if depth > MAX_SUITE_DEPTH:
+            raise InvalidPlaywrightReportError(
+            f"Playwright report exceeds the maximum "
+            f"suite nesting depth of {MAX_SUITE_DEPTH}."
+        )
+        if not isinstance(suite, dict):
+            raise InvalidPlaywrightReportError(
+                "Playwright report contains an invalid suite."
+            )
+
+        suite_count += 1
+
+        if suite_count > MAX_SUITE_COUNT:
+            raise InvalidPlaywrightReportError(
+                f"Playwright report exceeds the maximum "
+                f"suite count of {MAX_SUITE_COUNT}."
+            )
+
+        require_optional_string(suite, "title", "suite")
+        require_optional_string(suite, "file", "suite")
+
+        specs = suite.get("specs", [])
+        require_list(specs, "suite.specs")
+
+        for spec in specs:
+            if not isinstance(spec, dict):
+                raise InvalidPlaywrightReportError(
+                    "Playwright report contains an invalid spec."
+                )
+
+            require_optional_string(spec, "title", "spec")
+            require_optional_string(spec, "file", "spec")
+            require_optional_nonnegative_integer(spec, "line", "spec")
+            require_optional_nonnegative_integer(spec, "column", "spec")
+
+            tests = spec.get("tests", [])
+            require_list(tests, "spec.tests")
+
+            for test in tests:
+                if not isinstance(test, dict):
+                    raise InvalidPlaywrightReportError(
+                        "Playwright report contains an invalid test."
+                    )
+
+                test_count += 1
+
+                if test_count > MAX_TEST_COUNT:
+                    raise InvalidPlaywrightReportError(
+                        f"Playwright report exceeds the maximum "
+                        f"test count of {MAX_TEST_COUNT}."
+                    )
+
+                require_optional_string(test, "status", "test")
+
+                attempts = test.get("results", [])
+                require_list(attempts, "test.results")
+
+                for attempt in attempts:
+
+                    require_optional_string(
+                        attempt, "status", "result"
+                    )
+
+                    
+                    duration = attempt.get("duration", 0)
+
+                    invalid_duration = (
+                        isinstance(duration, bool)
+                        or not isinstance(duration, (int, float))
+                        or duration < 0
+                    )
+
+                    if not invalid_duration and isinstance(duration, float):
+                        invalid_duration = (
+                            not math.isfinite(duration)
+                            or not duration.is_integer()
+                            or duration >= 2**63
+                        )
+                    elif not invalid_duration:
+                        invalid_duration = duration > 2**63 - 1
+
+                    if invalid_duration:
+                        raise InvalidPlaywrightReportError(
+                            "Result duration must be a finite, non-negative "
+                            "integer number of milliseconds within the supported range."
+                        )
+
+                    # Normalize integral floats for SQLite INTEGER storage.
+                    attempt["duration"] = int(duration)
+
+
+                    retry = attempt.get("retry", 0)
+                    if (
+                        isinstance(retry, bool)
+                        or not isinstance(retry, int)
+                        or retry < 0
+                        or retry > 2_147_483_647
+                    ):
+                        raise InvalidPlaywrightReportError(
+                            "Result retry must be a non-negative integer "
+                            "within the supported range."
+                        )
+
+                    errors = attempt.get("errors", [])
+                    require_list(errors, "result.errors")
+
+                    if not all(
+                        isinstance(error, (dict, str))
+                        for error in errors
+                    ):
+                        raise InvalidPlaywrightReportError(
+                            "Result errors must contain objects or strings."
+                        )
+
+                    for error in errors:
+                        if isinstance(error, dict):
+                            require_optional_string(
+                                error, "message", "error"
+                            )
+                            require_optional_string(
+                                error, "stack", "error"
+                            )
+
+                    attachments = attempt.get("attachments", [])
+                    require_list(attachments, "result.attachments")
+
+                    if not all(
+                        isinstance(item, dict)
+                        for item in attachments
+                    ):
+                        raise InvalidPlaywrightReportError(
+                            "Result attachments must contain objects."
+                        )
+
+                    for attachment in attachments:
+                        require_optional_string(
+                            attachment, "name", "attachment"
+                        )
+                        require_optional_string(
+                            attachment, "contentType", "attachment"
+                        )
+                        require_optional_string(
+                            attachment, "path", "attachment"
+                        )
+
+        child_suites = suite.get("suites", [])
+        require_list(child_suites, "suite.suites")
+
+        for child_suite in child_suites:
+            validate_suite(child_suite, depth + 1)
+
+    if not isinstance(report, dict):
+        raise InvalidPlaywrightReportError(
+            "Playwright report must be a JSON object."
+        )
+
+    if "suites" not in report:
+        raise InvalidPlaywrightReportError(
+            "Playwright report must contain suites."
+        )
+
+    suites = report["suites"]
+    require_list(suites, "Playwright report suites")
+
+    config = report.get("config", {})
+    if not isinstance(config, dict):
+        raise InvalidPlaywrightReportError(
+            "Playwright report config must be an object."
+        )
+
+    require_optional_string(
+        config, "version", "config"
+    )
+
+    for suite in suites:
+        validate_suite(suite)
 
 
 def normalize_status(status):
@@ -134,8 +353,15 @@ def parse_playwright_report(report_path):
             f"Playwright report not found: {report_path}"
         )
 
-    with report_path.open("r", encoding="utf-8-sig") as file:
-        report = json.load(file)
+    try:
+        with report_path.open("r", encoding="utf-8-sig") as file:
+            report = json.load(file)
+    except RecursionError as exc:
+        raise InvalidPlaywrightReportError(
+            "Playwright report contains excessively nested JSON."
+        ) from exc
+
+    validate_report_structure(report)
 
     parsed_results = []
 

@@ -1,4 +1,5 @@
-
+﻿
+import os
 import hashlib
 import shutil
 import uuid
@@ -17,9 +18,7 @@ from backend.services.javascript_scripts import calculate_script_hash
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-ARTIFACTS_DIR = (
-    BASE_DIR / "execution" / "artifacts" / "javascript-imports"
-)
+ARTIFACTS_DIR = Path(os.environ.get("ATS_ARTIFACTS_DIR") or (BASE_DIR / "execution" / "artifacts")).expanduser().resolve() / "javascript-imports"
 
 MAX_REPORT_SIZE_BYTES = 10 * 1024 * 1024
 
@@ -460,3 +459,4 @@ def import_javascript_report(
 
     finally:
         conn.close()
+

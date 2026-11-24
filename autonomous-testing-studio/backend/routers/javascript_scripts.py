@@ -1,7 +1,9 @@
-﻿from datetime import datetime
+from datetime import datetime
 from pathlib import Path
 import tempfile
 from typing import Literal
+
+import json
 
 from fastapi import (
     APIRouter,
@@ -9,7 +11,14 @@ from fastapi import (
     UploadFile,
     File,
     Form,
+    Depends,
 )
+
+from backend.auth.dependencies import (
+    require_csrf,
+    require_project_permission,
+)
+from backend.auth.permissions import Permissions
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -24,6 +33,10 @@ from backend.services.javascript_scripts import (
 from backend.services.javascript_report_ingestion import (
     import_javascript_report,
     MAX_REPORT_SIZE_BYTES,
+)
+
+from backend.reports.playwright_json_parser import (
+    InvalidPlaywrightReportError,
 )
 
 
@@ -211,7 +224,17 @@ def review_javascript_script(
 
     finally:
         conn.close()
-@router.post("/{script_id}/import-report")
+@router.post(
+    "/{script_id}/import-report",
+    dependencies=[
+        Depends(require_csrf),
+        Depends(
+            require_project_permission(
+                Permissions.JS_SCRIPT_EXECUTE
+            )
+        ),
+    ],
+)
 def import_playwright_report(
     project_id: int,
     test_case_id: int,
@@ -220,6 +243,16 @@ def import_playwright_report(
     report_file: UploadFile = File(...),
 ):
     temp_path = None
+
+    media_type = (
+        report_file.content_type or ""
+    ).split(";", 1)[0].strip().lower()
+
+    if media_type != "application/json":
+        raise HTTPException(
+            status_code=415,
+            detail="Only application/json reports are supported.",
+        )
 
     try:
         with tempfile.NamedTemporaryFile(
@@ -253,6 +286,18 @@ def import_playwright_report(
             script_id=script_id,
             script_version=script_version,
             report_source_path=temp_path,
+        )
+
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Report must contain valid UTF-8 JSON.",
+        )
+
+    except InvalidPlaywrightReportError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
         )
 
     except ValueError as exc:

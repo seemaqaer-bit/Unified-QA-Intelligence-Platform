@@ -7,7 +7,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from backend.main import app
+
+import backend.database as database
+import backend.auth.rate_limit as rate_limit
+from backend.auth.config import AUTH_SETTINGS
+from backend.auth.password import hash_password
 import backend.services.javascript_report_ingestion as ingestion
+
+from backend.reports.playwright_json_parser import (
+    parse_playwright_report,
+    InvalidPlaywrightReportError,
+    validate_report_structure,
+)
 
 
 @pytest.fixture
@@ -298,6 +309,115 @@ def get_record_counts(context):
         conn.close()
 
 
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("duration", float("nan")),
+        ("duration", float("inf")),
+        ("duration", -1),
+        ("duration", 9_223_372_036_854_775_808),
+        ("retry", -1),
+        ("retry", 2_147_483_648),
+    ],
+    ids=[
+        "nan-duration",
+        "infinite-duration",
+        "negative-duration",
+        "oversized-duration",
+        "negative-retry",
+        "oversized-retry",
+    ],
+)
+def test_playwright_parser_rejects_invalid_numeric_values(
+    ingestion_context,
+    field,
+    value,
+):
+    import json
+
+    report = json.loads(
+        ingestion_context["source_report"].read_text(encoding="utf-8")
+    )
+
+    attempt = (
+        report["suites"][0]
+        ["specs"][0]
+        ["tests"][0]
+        ["results"][-1]
+    )
+
+    attempt[field] = value
+
+    invalid_report_path = (
+        ingestion_context["source_report"].parent
+        / f"invalid-{field}-report.json"
+    )
+
+    invalid_report_path.write_text(
+        json.dumps(report, allow_nan=True),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(InvalidPlaywrightReportError):
+        parse_playwright_report(invalid_report_path)
+
+
+def test_parser_normalizes_integral_float_duration():
+    report = {
+        "suites": [{
+            "specs": [{
+                "title": "Integral duration test",
+                "tests": [{
+                    "results": [{
+                        "status": "passed",
+                        "duration": 321.0,
+                        "retry": 0,
+                        "errors": [],
+                        "attachments": [],
+                    }]
+                }],
+            }]
+        }]
+    }
+
+    validate_report_structure(report)
+
+    assert (
+        report["suites"][0]["specs"][0]
+        ["tests"][0]["results"][0]["duration"]
+        == 321
+    )
+
+    assert isinstance(
+        report["suites"][0]["specs"][0]
+        ["tests"][0]["results"][0]["duration"],
+        int,
+    )
+
+
+def test_parser_rejects_fractional_duration():
+    report = {
+        "suites": [{
+            "specs": [{
+                "title": "Fractional duration test",
+                "tests": [{
+                    "results": [{
+                        "status": "passed",
+                        "duration": 321.5,
+                        "retry": 0,
+                        "errors": [],
+                        "attachments": [],
+                    }]
+                }],
+            }]
+        }]
+    }
+
+    with pytest.raises(InvalidPlaywrightReportError):
+        validate_report_structure(report)
+
+
 def test_import_playwright_report_persists_retry_metadata(
     ingestion_context,
 ):
@@ -464,29 +584,283 @@ def test_import_rejects_invalid_script_hash(
     }
 
     assert list(context["artifacts_dir"].glob("*.json")) == []
-def test_playwright_report_import_api_end_to_end(
-    ingestion_context,
-):
-    context = ingestion_context
 
-    report_payload = json.loads(
-        context["source_report"].read_text(encoding="utf-8")
+@pytest.fixture
+def report_import_api_context(
+    ingestion_context,
+    monkeypatch,
+    tmp_path,
+):
+    test_db_path = tmp_path / "report_import_api_auth.db"
+
+    monkeypatch.setattr(database, "DB_PATH", test_db_path)
+
+    import backend.migrate_requirement_reviews as requirement_reviews
+    import backend.migrate_test_case_reviews as test_case_reviews
+    import backend.migrate_test_case_review_history as review_history
+    import backend.migrate_test_case_traceability as traceability
+    import backend.migrate_javascript_scripts as javascript_scripts
+    import backend.migrate_javascript_execution_metadata as javascript_metadata
+
+    for module in (
+        requirement_reviews,
+        test_case_reviews,
+        review_history,
+        traceability,
+        javascript_scripts,
+        javascript_metadata,
+    ):
+        monkeypatch.setattr(module, "DB_PATH", test_db_path)
+
+    monkeypatch.setattr(
+        javascript_metadata,
+        "BACKUP_PATH",
+        tmp_path / "report_import_metadata_backup.db",
     )
 
+    monkeypatch.setattr(
+        rate_limit,
+        "_get_secret",
+        lambda: b"test-only-login-rate-limit-secret-123456",
+    )
+
+    password = "StrongTestPassword!123"
+
     with TestClient(app) as client:
-        response = client.post(
-            "/api/projects/1/test-cases/10/javascript-scripts/20/import-report",
-            data={"script_version": "1"},
-            files={
-                "report_file": (
-                    "playwright-report.json",
-                    json.dumps(report_payload).encode("utf-8"),
-                    "application/json",
+        with sqlite3.connect(test_db_path) as conn:
+            users = (
+                ("report-admin@example.com", "Report Import Admin", 1),
+                ("report-owner@example.com", "Report Import Owner", 0),
+                ("report-viewer@example.com", "Report Import Viewer", 0),
+            )
+
+            for email, display_name, is_admin in users:
+                conn.execute(
+                    """
+                    INSERT INTO users (
+                        email, password_hash, display_name,
+                        is_active, is_platform_admin
+                    )
+                    VALUES (?, ?, ?, 1, ?)
+                    """,
+                    (
+                        email,
+                        hash_password(password),
+                        display_name,
+                        is_admin,
+                    ),
                 )
+            conn.commit()
+
+        def login_as(email):
+            client.cookies.clear()
+            client.headers.pop(
+                AUTH_SETTINGS.csrf_header_name,
+                None,
+            )
+
+            response = client.post(
+                "/api/auth/login",
+                json={"email": email, "password": password},
+            )
+            assert response.status_code == 200, response.text
+
+            client.headers.update({
+                AUTH_SETTINGS.csrf_header_name:
+                    response.json()["csrf_token"],
+            })
+
+        login_as("report-admin@example.com")
+
+        project_response = client.post(
+            "/api/projects/",
+            json={
+                "name": "JavaScript Report Import API Test",
+                "application_url": "https://qa.example.net",
+                "environment": "staging",
             },
         )
+        assert project_response.status_code == 200, project_response.text
 
-    assert response.status_code == 200
+        project_id = project_response.json()["id"]
+        assert project_id == 1
+
+        with sqlite3.connect(test_db_path) as conn:
+            owner_id = conn.execute(
+                "SELECT id FROM users WHERE email = ?",
+                ("report-owner@example.com",),
+            ).fetchone()[0]
+
+            viewer_id = conn.execute(
+                "SELECT id FROM users WHERE email = ?",
+                ("report-viewer@example.com",),
+            ).fetchone()[0]
+
+            conn.executemany(
+                """
+                INSERT INTO project_memberships (
+                    project_id, user_id, role, status
+                )
+                VALUES (?, ?, ?, 'active')
+                """,
+                (
+                    (project_id, owner_id, "project_owner"),
+                    (project_id, viewer_id, "viewer"),
+                ),
+            )
+            conn.commit()
+
+        login_as("report-owner@example.com")
+
+        yield {
+            "client": client,
+            "ingestion": ingestion_context,
+            "project_id": project_id,
+            "login_as": login_as,
+            "auth_db_path": test_db_path,
+        }
+
+
+def submit_report_import(client, project_id, ingestion):
+    report_payload = json.loads(
+        ingestion["source_report"].read_text(encoding="utf-8")
+    )
+
+    return client.post(
+        f"/api/projects/{project_id}/test-cases/10/"
+        "javascript-scripts/20/import-report",
+        data={"script_version": "1"},
+        files={
+            "report_file": (
+                "playwright-report.json",
+                json.dumps(report_payload).encode("utf-8"),
+                "application/json",
+            )
+        },
+    )
+
+
+
+def submit_raw_report_import(
+    client,
+    project_id,
+    content,
+    content_type="application/json",
+    filename="playwright-report.json",
+):
+    return client.post(
+        f"/api/projects/{project_id}/test-cases/10/"
+        "javascript-scripts/20/import-report",
+        data={"script_version": "1"},
+        files={
+            "report_file": (
+                filename,
+                content,
+                content_type,
+            )
+        },
+    )
+
+
+def assert_report_import_rejected(api_context, response, expected_status):
+    ingestion_context = api_context["ingestion"]
+
+    assert response.status_code == expected_status, response.text
+
+    assert get_record_counts(ingestion_context) == {
+        "executions": 0,
+        "results": 0,
+        "metadata": 0,
+    }
+
+    assert list(
+        ingestion_context["artifacts_dir"].glob("*.json")
+    ) == []
+
+
+def test_report_import_rejects_unsupported_content_type(
+    report_import_api_context,
+):
+    api_context = report_import_api_context
+
+    response = submit_raw_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        b'{"suites": []}',
+        content_type="text/plain",
+    )
+
+    assert_report_import_rejected(api_context, response, 415)
+
+
+def test_report_import_rejects_malformed_json(
+    report_import_api_context,
+):
+    api_context = report_import_api_context
+
+    response = submit_raw_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        b'{"suites": [',
+    )
+
+    assert_report_import_rejected(api_context, response, 400)
+
+
+def test_report_import_rejects_invalid_nested_structure(
+    report_import_api_context,
+):
+    api_context = report_import_api_context
+
+    invalid_report = {
+        "suites": [
+            {
+                "title": "Invalid suite",
+                "specs": "not-a-list",
+            }
+        ]
+    }
+
+    response = submit_raw_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        json.dumps(invalid_report).encode("utf-8"),
+    )
+
+    assert_report_import_rejected(api_context, response, 400)
+
+
+def test_report_import_rejects_oversized_upload(
+    report_import_api_context,
+):
+    api_context = report_import_api_context
+
+    oversized_content = b" " * (
+        10 * 1024 * 1024 + 1
+    )
+
+    response = submit_raw_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        oversized_content,
+    )
+
+    assert_report_import_rejected(api_context, response, 413)
+
+
+def test_playwright_report_import_api_end_to_end(
+    report_import_api_context,
+):
+    api_context = report_import_api_context
+    ingestion = api_context["ingestion"]
+
+    response = submit_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        ingestion,
+    )
+
+    assert response.status_code == 200, response.text
 
     response_data = response.json()
 
@@ -500,8 +874,411 @@ def test_playwright_report_import_api_end_to_end(
     assert response_data["flaky"] is True
     assert response_data["report_source"] == "imported"
 
-    counts = get_record_counts(context)
+    counts = get_record_counts(ingestion)
 
     assert counts["executions"] == 1
     assert counts["results"] == 1
     assert counts["metadata"] == 1
+
+
+def test_viewer_cannot_import_javascript_report(
+    report_import_api_context,
+):
+    api_context = report_import_api_context
+    ingestion = api_context["ingestion"]
+
+    api_context["login_as"]("report-viewer@example.com")
+
+    response = submit_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        ingestion,
+    )
+
+    assert response.status_code == 403
+    assert get_record_counts(ingestion) == {
+        "executions": 0,
+        "results": 0,
+        "metadata": 0,
+    }
+
+def test_inactive_project_owner_cannot_import_report(
+    report_import_api_context,
+):
+    api_context = report_import_api_context
+    ingestion = api_context["ingestion"]
+
+    # The fixture has already authenticated this Project Owner.
+    # Deactivate membership in the isolated application test DB.
+    with sqlite3.connect(api_context["auth_db_path"]) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE project_memberships
+            SET status = 'inactive'
+            WHERE project_id = ?
+              AND user_id = (
+                  SELECT id
+                  FROM users
+                  WHERE email = ?
+              )
+            """,
+            (
+                api_context["project_id"],
+                "report-owner@example.com",
+            ),
+        )
+        conn.commit()
+
+        assert cursor.rowcount == 1
+
+    # Reuse the existing session: membership is checked on the request.
+    response = submit_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        ingestion,
+    )
+
+    assert response.status_code == 403
+    assert get_record_counts(ingestion) == {
+        "executions": 0,
+        "results": 0,
+        "metadata": 0,
+    }
+
+
+def test_import_rolls_back_and_removes_artifact_when_commit_fails(
+    ingestion_context,
+    monkeypatch,
+):
+    context = ingestion_context
+    real_connection_factory = context["connection"]
+
+    state = {
+        "rollback_called": False,
+        "close_called": False,
+    }
+
+    class CommitFailingConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def execute(self, *args, **kwargs):
+            return self.connection.execute(*args, **kwargs)
+
+        def commit(self):
+            raise sqlite3.OperationalError(
+                "Simulated database commit failure"
+            )
+
+        def rollback(self):
+            state["rollback_called"] = True
+            return self.connection.rollback()
+
+        def close(self):
+            state["close_called"] = True
+            return self.connection.close()
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+    def failing_connection_factory():
+        return CommitFailingConnection(
+            real_connection_factory()
+        )
+
+    monkeypatch.setattr(
+        ingestion,
+        "get_connection",
+        failing_connection_factory,
+    )
+
+    with pytest.raises(
+        sqlite3.OperationalError,
+        match="Simulated database commit failure",
+    ):
+        import_report(context)
+
+    assert state["rollback_called"] is True
+    assert state["close_called"] is True
+
+    assert get_record_counts(context) == {
+        "executions": 0,
+        "results": 0,
+        "metadata": 0,
+    }
+
+    assert list(
+        context["artifacts_dir"].glob("*.json")
+    ) == []
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["qa_engineer", "tester"],
+)
+def test_roles_without_javascript_execute_permission_cannot_import_report(
+    report_import_api_context,
+    role,
+):
+    api_context = report_import_api_context
+    ingestion = api_context["ingestion"]
+
+    # Change the existing active Viewer membership to the role under test.
+    with sqlite3.connect(api_context["auth_db_path"]) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE project_memberships
+            SET role = ?
+            WHERE project_id = ?
+              AND user_id = (
+                  SELECT id
+                  FROM users
+                  WHERE email = ?
+              )
+              AND status = 'active'
+            """,
+            (
+                role,
+                api_context["project_id"],
+                "report-viewer@example.com",
+            ),
+        )
+        conn.commit()
+
+        assert cursor.rowcount == 1
+
+    # Authenticate after the role change.
+    api_context["login_as"]("report-viewer@example.com")
+
+    response = submit_report_import(
+        api_context["client"],
+        api_context["project_id"],
+        ingestion,
+    )
+
+    assert response.status_code == 403, (
+        f"Role {role} should not import JavaScript reports: "
+        f"{response.text}"
+    )
+
+    assert get_record_counts(ingestion) == {
+        "executions": 0,
+        "results": 0,
+        "metadata": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("line", -1),
+        ("column", True),
+    ],
+    ids=["negative-line", "boolean-column"],
+)
+def test_parser_rejects_invalid_source_locations(field, value):
+    report = {
+        "suites": [{
+            "specs": [{
+                "title": "Source location test",
+                field: value,
+                "tests": [],
+            }]
+        }]
+    }
+
+    with pytest.raises(InvalidPlaywrightReportError):
+        validate_report_structure(report)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("message", 123),
+        ("stack", ["invalid-stack"]),
+    ],
+    ids=["non-string-message", "non-string-stack"],
+)
+def test_parser_rejects_invalid_error_metadata(field, value):
+    report = {
+        "suites": [{
+            "specs": [{
+                "title": "Error metadata test",
+                "tests": [{
+                    "results": [{
+                        "status": "failed",
+                        "duration": 10,
+                        "retry": 0,
+                        "errors": [{field: value}],
+                        "attachments": [],
+                    }]
+                }],
+            }]
+        }]
+    }
+
+    with pytest.raises(InvalidPlaywrightReportError):
+        validate_report_structure(report)
+
+
+def test_parser_rejects_extremely_large_integer_duration():
+    report = {
+        "suites": [{
+            "specs": [{
+                "title": "Large duration test",
+                "tests": [{
+                    "results": [{
+                        "status": "passed",
+                        "duration": 10 ** 1000,
+                        "retry": 0,
+                        "errors": [],
+                        "attachments": [],
+                    }]
+                }],
+            }]
+        }]
+    }
+
+    with pytest.raises(InvalidPlaywrightReportError):
+        validate_report_structure(report)
+
+
+def test_parser_accepts_valid_extended_metadata():
+    report = {
+        "config": {"version": "1.50.0"},
+        "suites": [{
+            "title": "Valid metadata suite",
+            "specs": [{
+                "title": "Valid metadata test",
+                "line": 12,
+                "column": 4,
+                "tests": [{
+                    "results": [{
+                        "status": "passed",
+                        "duration": 25,
+                        "retry": 0,
+                        "errors": [{
+                            "message": "Example message",
+                            "stack": "Example stack",
+                        }],
+                        "attachments": [],
+                    }]
+                }],
+            }]
+        }]
+    }
+
+    validate_report_structure(report)
+
+
+def test_parser_rejects_suite_depth_over_limit():
+    from backend.reports.playwright_json_parser import (
+        MAX_SUITE_DEPTH,
+    )
+
+    suite = {"title": "Deep suite"}
+
+    for _ in range(MAX_SUITE_DEPTH):
+        suite = {
+            "title": "Nested suite",
+            "suites": [suite],
+        }
+
+    report = {"suites": [suite]}
+
+    with pytest.raises(
+        InvalidPlaywrightReportError,
+        match="maximum suite nesting depth",
+    ):
+        validate_report_structure(report)
+
+
+def test_parser_accepts_suite_at_maximum_depth():
+    from backend.reports.playwright_json_parser import (
+        MAX_SUITE_DEPTH,
+    )
+
+    suite = {"title": "Deep suite"}
+
+    for _ in range(MAX_SUITE_DEPTH - 1):
+        suite = {
+            "title": "Nested suite",
+            "suites": [suite],
+        }
+
+    report = {"suites": [suite]}
+
+    validate_report_structure(report)
+
+
+
+def test_parser_converts_json_recursion_error(
+    tmp_path,
+    monkeypatch,
+):
+    from backend.reports import playwright_json_parser
+
+    report_path = tmp_path / "deeply_nested.json"
+    report_path.write_text(
+        '{"suites":[]}',
+        encoding="utf-8",
+    )
+
+    def raise_recursion_error(*args, **kwargs):
+        raise RecursionError("Simulated JSON recursion error")
+
+    monkeypatch.setattr(
+        playwright_json_parser.json,
+        "load",
+        raise_recursion_error,
+    )
+
+    with pytest.raises(
+        InvalidPlaywrightReportError,
+        match="excessively nested JSON",
+    ):
+        parse_playwright_report(report_path)
+
+
+def test_parser_rejects_excessive_suite_count():
+    from backend.reports.playwright_json_parser import (
+        MAX_SUITE_COUNT,
+    )
+
+    report = {
+        "suites": [
+            {"title": f"Suite {index}"}
+            for index in range(MAX_SUITE_COUNT + 1)
+        ]
+    }
+
+    with pytest.raises(
+        InvalidPlaywrightReportError,
+        match="maximum suite count",
+    ):
+        validate_report_structure(report)
+
+
+def test_parser_rejects_excessive_test_count():
+    from backend.reports.playwright_json_parser import (
+        MAX_TEST_COUNT,
+    )
+
+    report = {
+        "suites": [{
+            "specs": [{
+                "tests": [
+                    {"results": []}
+                    for _ in range(MAX_TEST_COUNT + 1)
+                ]
+            }]
+        }]
+    }
+
+    with pytest.raises(
+        InvalidPlaywrightReportError,
+        match="maximum test count",
+    ):
+        validate_report_structure(report)
+
+

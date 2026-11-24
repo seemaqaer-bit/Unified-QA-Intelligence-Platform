@@ -1,0 +1,10 @@
+﻿fastapi
+uvicorn[standard]
+pydantic
+python-multipart
+playwright
+pytest
+httpx
+pypdf
+python-docx
+argon2-cffi==25.1.0

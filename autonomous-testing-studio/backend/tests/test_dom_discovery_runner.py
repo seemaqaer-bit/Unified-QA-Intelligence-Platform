@@ -67,17 +67,43 @@ class FakePage:
         return "Test Application"
 
 
+class FakeCDPSession:
+    def __init__(self):
+        self.event_handler = None
+        self.calls = []
+        self.detached = False
+
+    def on(self, event, handler):
+        self.event_handler = handler
+
+    def send(self, method, params=None):
+        self.calls.append((method, params))
+        if getattr(self, "fail_method", None) == method:
+            raise RuntimeError("simulated CDP failure")
+
+    def detach(self):
+        self.detached = True
+
+
 class FakeContext:
     def __init__(self, page):
         self.page = page
         self.closed = False
         self.route_handler = None
+        self.websocket_route_handler = None
+        self.cdp_session = FakeCDPSession()
 
     def new_page(self):
         return self.page
 
+    def new_cdp_session(self, page):
+        return self.cdp_session
+
     def route(self, pattern, handler):
         self.route_handler = handler
+
+    def route_web_socket(self, pattern, handler):
+        self.websocket_route_handler = handler
 
     def close(self):
         self.closed = True
@@ -106,14 +132,22 @@ class FakeChromium:
 class FakePlaywright:
     def __init__(self, browser):
         self.chromium = FakeChromium(browser)
+        self.stopped = False
+
+    def stop(self):
+        self.stopped = True
 
 
 class FakePlaywrightManager:
     def __init__(self, browser):
         self.browser = browser
+        self.playwright = FakePlaywright(browser)
+
+    def start(self):
+        return self.playwright
 
     def __enter__(self):
-        return FakePlaywright(self.browser)
+        return self.playwright
 
     def __exit__(self, exc_type, exc_value, traceback):
         return False
@@ -167,15 +201,25 @@ def install_fake_browser(monkeypatch, elements, counts=None, url="https://exampl
     context = FakeContext(page)
     browser = FakeBrowser(context)
 
+    manager = FakePlaywrightManager(browser)
+    context.playwright_manager = manager
+
     monkeypatch.setattr(
         runner,
         "sync_playwright",
-        lambda: FakePlaywrightManager(browser),
+        lambda: manager,
     )
     monkeypatch.setattr(
         runner,
         "validate_application_url",
         lambda application_url: "https://example.com",
+    )
+    monkeypatch.setattr(
+    runner,
+    "build_chromium_host_resolver_args",
+    lambda url: [
+        "--host-resolver-rules=MAP example.com 93.184.216.34"
+    ],
     )
     monkeypatch.setattr(
         runner,
@@ -394,6 +438,31 @@ def test_cross_origin_requests_are_blocked(monkeypatch):
     context.route_handler(external)
     assert external.action == "abort"
 
+    # A cross-origin redirect target must be rejected by the same
+    # request guard before the browser can follow it.
+    redirected_target = FakeRoute(
+        "https://other.example/redirected"
+    )
+    context.route_handler(redirected_target)
+    assert redirected_target.action == "abort"
+
+    assert context.websocket_route_handler is not None
+
+    class FakeWebSocketRoute:
+        url = "wss://evil.example/socket"
+
+        def __init__(self):
+            self.closed = None
+
+        def close(self, **kwargs):
+            self.closed = kwargs
+
+    websocket = FakeWebSocketRoute()
+    context.websocket_route_handler(websocket)
+
+    assert websocket.closed is not None
+    assert websocket.closed["code"] == 1008
+
 
 def test_discovery_does_not_interact_with_application(monkeypatch):
     page, _, _ = install_fake_browser(
@@ -435,7 +504,7 @@ def test_invalid_application_url_returns_error(monkeypatch):
     result = runner.discover_dom_elements("http://invalid.example")
 
     assert result["status"] == "error"
-    assert "Invalid URL" in result["error_message"]
+    assert result["error_message"] == "DOM discovery request was rejected."
 
 def test_cross_origin_final_page_url_is_rejected(monkeypatch):
     install_fake_browser(
@@ -679,5 +748,118 @@ def test_role_locator_not_created_without_accessible_name():
         for candidate in candidates
     )
 
+def test_context_cleanup_failure_returns_error_and_closes_browser(monkeypatch):
+    _, context, browser = install_fake_browser(
+        monkeypatch,
+        [make_element()],
+        {'input[id="email"]': 1},
+    )
 
+    def fail_context_close():
+        raise RuntimeError("sensitive internal cleanup detail")
+
+    monkeypatch.setattr(context, "close", fail_context_close)
+
+    result = runner.discover_dom_elements("https://example.com")
+
+    assert result["status"] == "error"
+    assert result["error_message"] == (
+        "DOM discovery cleanup failed. Check server logs for details."
+    )
+    assert result["elements"] == []
+    assert browser.closed is True
+
+
+def test_browser_cleanup_failure_returns_error(monkeypatch):
+    _, context, browser = install_fake_browser(
+        monkeypatch,
+        [make_element()],
+        {'input[id="email"]': 1},
+    )
+
+    def fail_browser_close():
+        raise RuntimeError("sensitive internal cleanup detail")
+
+    monkeypatch.setattr(browser, "close", fail_browser_close)
+
+    result = runner.discover_dom_elements("https://example.com")
+
+    assert result["status"] == "error"
+    assert result["error_message"] == (
+        "DOM discovery cleanup failed. Check server logs for details."
+    )
+    assert result["elements"] == []
+    assert context.closed is True
+
+def test_cdp_blocks_redirect_response_and_continues_normal_response(monkeypatch):
+    _, context, _ = install_fake_browser(
+        monkeypatch,
+        [make_element()],
+        {'input[id="email"]': 1},
+    )
+
+    result = runner.discover_dom_elements("https://example.com")
+    assert result["status"] == "success"
+
+    session = context.cdp_session
+    handler = session.event_handler
+    assert handler is not None
+
+    handler({
+        "requestId": "redirect-1",
+        "responseStatusCode": 302,
+        "responseHeaders": [
+            {"name": "Location", "value": "https://evil.example/"},
+        ],
+    })
+
+    handler({
+        "requestId": "normal-1",
+        "responseStatusCode": 200,
+        "responseHeaders": [],
+    })
+
+    assert ("Fetch.failRequest", {
+        "requestId": "redirect-1",
+        "errorReason": "BlockedByClient",
+    }) in session.calls
+
+    assert ("Fetch.continueRequest", {
+        "requestId": "normal-1",
+    }) in session.calls
+
+    assert session.detached is True
+    assert context.closed is True
+    assert context.playwright_manager.playwright.stopped is True
+
+
+def test_cdp_interception_failure_attempts_to_block_request(monkeypatch):
+    _, context, _ = install_fake_browser(
+        monkeypatch,
+        [make_element()],
+        {'input[id="email"]': 1},
+    )
+
+    result = runner.discover_dom_elements("https://example.com")
+    assert result["status"] == "success"
+
+    session = context.cdp_session
+    session.fail_method = "Fetch.continueRequest"
+
+    session.event_handler({
+        "requestId": "failure-1",
+        "responseStatusCode": 200,
+        "responseHeaders": [],
+    })
+
+    assert ("Fetch.continueRequest", {
+        "requestId": "failure-1",
+    }) in session.calls
+
+    assert ("Fetch.failRequest", {
+        "requestId": "failure-1",
+        "errorReason": "BlockedByClient",
+    }) in session.calls
+
+    assert session.detached is True
 

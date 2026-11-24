@@ -1,43 +1,61 @@
 import json
+import logging
 import re
 import time
+from urllib.parse import urlsplit, urlunsplit
 
 from playwright.sync_api import sync_playwright
 
 from backend.execution.playwright_runner import (
     validate_application_url,
+    build_chromium_host_resolver_args,
     get_origin,
+    guard_websocket_route,
 )
+
+
 
 
 MAX_DISCOVERY_DURATION_MS = 30000
 MAX_DISCOVERED_ELEMENTS = 100
 MAX_ATTRIBUTE_LENGTH = 300
+MAX_LABELS_PER_ELEMENT = 10
+MAX_TOTAL_LABEL_TEXT_LENGTH = 1000
+logger = logging.getLogger(__name__)
+
+
 SENSITIVE_PATTERN = re.compile(
     r"password|passwd|secret|token|api[_-]?key|credential",
     re.IGNORECASE,
 )
 
 
-DOM_INSPECTION_SCRIPT = """
+DOM_INSPECTION_SCRIPT = r"""
 () => {
-    const elements = document.querySelectorAll(
-        'input, textarea, select, button, a[href], summary, [role="button"], [role="textbox"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"], [role="combobox"], [role="listbox"], [role="searchbox"], [role="slider"], [role="spinbutton"], [role="treeitem"], [role="gridcell"], [role="menuitemcheckbox"], [role="menuitemradio"], [tabindex]:not([tabindex="-1"]), [onclick]'
-    );
+    
+    const MAX_DOM_NODES_TO_INSPECT = 5000;
+    const MAX_DISCOVERED_ELEMENTS = 100;
+
+    const interactiveSelector =
+        'input, textarea, select, button, a[href], summary, [role="button"], [role="textbox"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"], [role="combobox"], [role="listbox"], [role="searchbox"], [role="slider"], [role="spinbutton"], [role="treeitem"], [role="gridcell"], [role="menuitemcheckbox"], [role="menuitemradio"], [tabindex]:not([tabindex="-1"]), [onclick]';
 
     const results = [];
+    const walker = document.createTreeWalker(
+        document.body,
+        NodeFilter.SHOW_ELEMENT
+    );
 
-    for (const element of elements) {
-        const style = window.getComputedStyle(element);
-        const rect = element.getBoundingClientRect();
+    for (
+        let element = walker.nextNode(), inspected = 0;
+        element &&
+        inspected < MAX_DOM_NODES_TO_INSPECT &&
+        results.length < MAX_DISCOVERED_ELEMENTS;
+        element = walker.nextNode(), inspected++
+        ) {
+        if (!element.matches(interactiveSelector)) {
+            continue;
+        }
 
-        const visible =
-            style.display !== "none" &&
-            style.visibility !== "hidden" &&
-            rect.width > 0 &&
-            rect.height > 0;
-
-        if (!visible) continue;
 
         const tag = element.tagName.toLowerCase();
         const type = (
@@ -53,14 +71,17 @@ DOM_INSPECTION_SCRIPT = """
         }
 
         const labels = element.labels
-            ? Array.from(element.labels)
-                .map(label => (label.innerText || "").trim())
-                .filter(Boolean)
-            : [];
+        ? Array.from(element.labels)
+            .slice(0, 10)
+            .map(label => (
+                label.innerText || ""
+            ).trim().slice(0, 200))
+            .filter(Boolean)
+        : [];
 
         const ariaLabel = (
             element.getAttribute("aria-label") || ""
-        ).trim();
+        ).slice(0, 200).trim();
 
         const labelledByIds = (
             element.getAttribute("aria-labelledby") || ""
@@ -70,27 +91,17 @@ DOM_INSPECTION_SCRIPT = """
             .map(referenceId => {
                 const referencedElement = document.getElementById(referenceId);
                 return referencedElement
-                    ? (referencedElement.innerText || "").trim()
+                    ? (referencedElement.innerText || "").slice(0, 200).trim()
                     : "";
             })
             .filter(Boolean)
             .join(" ")
             .slice(0, 200);
 
+        
         const titleText = (
             element.getAttribute("title") || ""
-        ).trim();
-
-        const accessibleName = (
-            ariaLabel ||
-            labelledByText ||
-            labels.join(" ") ||
-            accessibleText ||
-            titleText
-        ).trim().slice(0, 200);
-
-        const id = element.getAttribute("id") || "";
-        const name = element.getAttribute("name") || "";
+        ).slice(0, 200).trim();
 
         let accessibleText = "";
 
@@ -104,13 +115,47 @@ DOM_INSPECTION_SCRIPT = """
         ) {
             accessibleText = (
                 element.innerText || ""
-            ).trim();
+            ).slice(0, 200).trim();
         }
 
+        const totalLabelLength = labels.reduce(
+                (total, label) => total + label.length,
+                0
+            );
+
+            if (totalLabelLength > 1000) {
+                continue;
+            }
+        const accessibleName = (
+            ariaLabel ||
+            labelledByText ||
+            labels.join(" ") ||
+            accessibleText ||
+            titleText
+        ).trim().slice(0, 200);
+
+        const id = (
+        element.getAttribute("id") || ""
+        ).slice(0, 300);
+
+        const name = (
+            element.getAttribute("name") || ""
+        ).slice(0, 300);
+
+        const dataTestId = (
+            element.getAttribute("data-testid") || ""
+        ).trim().slice(0, 300);
+
         const sensitiveText = [
-            type, id, name, ariaLabel,
-            labelledByText, titleText,
-            accessibleText, ...labels
+            type,
+            id,
+            name,
+            dataTestId,
+            ariaLabel,
+            labelledByText,
+            titleText,
+            accessibleText,
+            ...labels
         ].join(" ");
 
         if (/password|passwd|secret|token|api[_-]?key|credential/i.test(sensitiveText)) {
@@ -124,11 +169,13 @@ DOM_INSPECTION_SCRIPT = """
             type,
             id,
             name,
-            data_testid: element.getAttribute("data-testid") || "",
+            data_testid: dataTestId,
             aria_label: ariaLabel,
             labels,
             accessible_text: accessibleText.slice(0, 200),
-            role: element.getAttribute("role") || "",
+            role: (
+                element.getAttribute("role") || ""
+            ).slice(0, 100),
             required: Boolean(element.required),
             disabled: Boolean(
                 element.disabled ||
@@ -173,6 +220,7 @@ def _is_sensitive(element):
         element.get("type", ""),
         element.get("id", ""),
         element.get("name", ""),
+        element.get("data_testid", ""),
         element.get("aria_label", ""),
         element.get("accessible_text", ""),
         element.get("accessible_name", ""),
@@ -606,6 +654,22 @@ def _build_selector_candidates(element):
     return candidates
 
 
+def _safe_display_url(url):
+    """Remove query parameters and fragments before returning URLs."""
+    if not isinstance(url, str) or not url:
+        return ""
+
+    parsed = urlsplit(url)
+
+    return urlunsplit((
+        parsed.scheme,
+        parsed.netloc,
+        parsed.path,
+        "",
+        "",
+    ))
+
+
 def discover_dom_elements(
     application_url: str,
     timeout_ms: int = MAX_DISCOVERY_DURATION_MS,
@@ -622,9 +686,16 @@ def discover_dom_elements(
 
     browser = None
     context = None
+    cdp_session = None
+    playwright = None
+    result = None
 
     try:
-        if not isinstance(timeout_ms, int) or timeout_ms <= 0:
+        if (
+            isinstance(timeout_ms, bool)
+            or not isinstance(timeout_ms, int)
+            or timeout_ms <= 0
+        ):
             raise ValueError("Invalid discovery timeout.")
 
         timeout_ms = min(
@@ -636,218 +707,333 @@ def discover_dom_elements(
             application_url
         )
 
-        with sync_playwright() as playwright:
+        playwright = sync_playwright().start()
 
-            browser = playwright.chromium.launch(
-                headless=True,
-                timeout=timeout_ms,
-            )
 
-            context = browser.new_context(
-                accept_downloads=False,
-                service_workers="block",
-            )
+        chromium_args = build_chromium_host_resolver_args(
+            application_url
+        )
 
-            page = context.new_page()
+        browser = playwright.chromium.launch(
+            headless=True,
+            timeout=timeout_ms,
+            args=chromium_args,
+        )
 
-            def guard_request(route):
-                request_url = route.request.url
+        context = browser.new_context(
+            accept_downloads=False,
+            service_workers="block",
+        )
 
-                if request_url.startswith(("data:", "blob:")):
-                    route.continue_()
-                    return
+        page = context.new_page()
 
-                try:
-                    if get_origin(request_url) != expected_origin:
-                        route.abort()
-                        return
-                except ValueError:
+        def guard_request(route):
+            request_url = route.request.url
+
+            if request_url.startswith(("data:", "blob:")):
+                route.continue_()
+                return
+
+            try:
+                if get_origin(request_url) != expected_origin:
                     route.abort()
                     return
+            except ValueError:
+                route.abort()
+                return
 
-                route.continue_()
+            route.continue_()
 
-            context.route("**/*", guard_request)
+        context.route("**/*", guard_request)
+        context.route_web_socket(
+            "**/*",
+            lambda route: guard_websocket_route(
+                route,
+                expected_origin,
+            ),
+        )
 
-            remaining_ms = timeout_ms - int(
-                (time.perf_counter() - started) * 1000
-            )
+        # Inspect every network response before Chromium can follow
+        # an HTTP redirect. DOM Discovery intentionally rejects all
+        # redirect responses, including same-origin redirects.
+        cdp_session = context.new_cdp_session(page)
 
-            if remaining_ms <= 0:
-                raise TimeoutError(
-                    "DOM discovery deadline exceeded."
+        def handle_paused_response(event):
+            request_id = event.get("requestId")
+
+            try:
+                status = event.get("responseStatusCode")
+                headers = event.get("responseHeaders") or []
+
+                has_location = any(
+                    str(header.get("name", "")).lower() == "location"
+                    for header in headers
                 )
 
-            response = page.goto(
-                application_url,
-                wait_until="domcontentloaded",
-                timeout=remaining_ms,
-            )
-
-            if response and response.status >= 400:
-                raise RuntimeError(
-                    f"Application returned HTTP {response.status}."
+                is_redirect = (
+                    isinstance(status, int)
+                    and status in {300, 301, 302, 303, 305, 307, 308}
+                    and has_location
                 )
 
-            if get_origin(page.url) != expected_origin:
-                raise ValueError(
-                    "Final page URL origin mismatch."
-                )
-
-            remaining_ms = timeout_ms - int(
-                (time.perf_counter() - started) * 1000
-            )
-
-            if remaining_ms <= 0:
-                raise TimeoutError(
-                    "DOM discovery deadline exceeded."
-                )
-
-            page.set_default_timeout(
-                min(5000, remaining_ms)
-            )
-
-            # Allow client-side React components to render.
-            remaining_ms = timeout_ms - int(
-                (time.perf_counter() - started) * 1000
-            )
-
-            if remaining_ms <= 0:
-                raise TimeoutError(
-                    "DOM discovery deadline exceeded."
-                )
-
-            page.wait_for_timeout(
-                min(1000, remaining_ms)
-            )
-
-            raw_elements = page.evaluate(
-                DOM_INSPECTION_SCRIPT
-            )
-
-            discovered = []
-
-            for element in raw_elements[:MAX_DISCOVERED_ELEMENTS]:
-
-                if _is_sensitive(element):
-                    continue
-
-                metadata = {
-                    "tag": element["tag"],
-                    "type": _safe_text(element.get("type")),
-                    "data_testid": _safe_text(element.get("data_testid")),
-                    "labels": [
-                        _safe_text(label)
-                        for label in element.get("labels", [])
-                        if _safe_text(label)
-                    ],
-                    "accessible_text": _safe_text(
-                        element.get("accessible_text")
-                    ),
-                    "role": _safe_text(element.get("role")),
-                    "element_category": _classify_element(element),
-                    "required": bool(element.get("required")),
-                    "disabled": bool(element.get("disabled")),
-                    "readonly": bool(element.get("readonly")),
-                    "aria_expanded": _safe_text(element.get("aria_expanded")),
-                    "aria_checked": _safe_text(element.get("aria_checked")),
-                    "aria_selected": _safe_text(element.get("aria_selected")),
-                    "aria_invalid": _safe_text(element.get("aria_invalid")),
-                    "aria_pressed": _safe_text(element.get("aria_pressed")),
-                    "aria_hidden": _safe_text(element.get("aria_hidden")),
-                    "aria_required": _safe_text(element.get("aria_required")),
-                    "aria_disabled": _safe_text(element.get("aria_disabled")),
-                    "aria_readonly": _safe_text(element.get("aria_readonly")),
-                    "tabindex": element.get("tabindex"),
-                    "tabindex_attribute": _safe_text(element.get("tabindex_attribute")),
-                    "accessible_name": _safe_text(element.get("accessible_name")),
-                    "has_accessible_name": bool(
-                        element.get("has_accessible_name")
-                    ),
-
-                }
-                metadata["suggested_scenarios"] = _suggest_qa_scenarios(metadata)
-                verified_candidates = []
-
-                for candidate in _build_selector_candidates(element):
-
-                    remaining_ms = timeout_ms - int(
-                        (time.perf_counter() - started) * 1000
+                if is_redirect:
+                    cdp_session.send(
+                        "Fetch.failRequest",
+                        {
+                            "requestId": request_id,
+                            "errorReason": "BlockedByClient",
+                        },
                     )
+                    return
 
-                    if remaining_ms <= 0:
-                        raise TimeoutError(
-                            "DOM discovery deadline exceeded."
+                cdp_session.send(
+                    "Fetch.continueRequest",
+                    {"requestId": request_id},
+                )
+
+            except Exception:
+                logger.exception(
+                    "DOM discovery response interception failed."
+                )
+
+                # Never release a paused request if inspection or
+                # continuation fails.
+                if request_id:
+                    try:
+                        cdp_session.send(
+                            "Fetch.failRequest",
+                            {
+                                "requestId": request_id,
+                                "errorReason": "BlockedByClient",
+                            },
+                        )
+                    except Exception:
+                        logger.exception(
+                            "DOM discovery failed to abort a paused request."
                         )
 
-                    try:
-                        if candidate["strategy"] == "role":
-                            role = _safe_text(element.get("role"))
-                            accessible_name = _safe_text(
-                                element.get("accessible_name")
-                                or element.get("aria_label")
-                                or element.get("accessible_text")
-                            )
+        cdp_session.on(
+            "Fetch.requestPaused",
+            handle_paused_response,
+        )
 
-                            count = page.get_by_role(
-                                role,
-                                name=accessible_name,
-                                exact=True,
-                            ).count()
-                        else:
-                            count = page.locator(
-                                candidate["selector"]
-                            ).count()
+        cdp_session.send(
+            "Fetch.enable",
+            {
+                "patterns": [
+                    {
+                        "urlPattern": "*",
+                        "requestStage": "Response",
+                    }
+                ]
+            },
+        )
 
-                        if count == 1:
-                            verified_candidates.append({
-                                **candidate,
-                                "match_count": 1,
-                                "verified": True,
-                            })
 
-                    except Exception:
-                        continue
 
-                discovered.append({
-                    **metadata,
-                    "locator_candidates": verified_candidates,
-                    "locator_status": (
-                        "verified"
-                        if verified_candidates
-                        else "unresolved"
-                    ),
-                })
+        remaining_ms = timeout_ms - int(
+            (time.perf_counter() - started) * 1000
+        )
 
-            verified_count = sum(
-                1
-                for item in discovered
-                if item["locator_status"] == "verified"
+        if remaining_ms <= 0:
+            raise TimeoutError(
+                "DOM discovery deadline exceeded."
             )
 
-            return {
-                "status": "success",
-                "application_url": application_url,
-                "page_title": page.title()[:200],
-                "page_url": page.url,
-                "total_discovered": len(discovered),
-                "verified_count": verified_count,
-                "unresolved_count": (
-                    len(discovered) - verified_count
-                ),
-                "elements": discovered,
-                "duration_ms": int(
-                    (time.perf_counter() - started) * 1000
-                ),
-                "message": "DOM discovery completed.",
-            }
+        response = page.goto(
+            application_url,
+            wait_until="domcontentloaded",
+            timeout=remaining_ms,
+        )
 
-    except Exception as exc:
-        return {
-            "status": "error",
-            "error_message": (
-                f"{type(exc).__name__}: {exc}"
+        if response and response.status >= 400:
+            raise RuntimeError(
+                f"Application returned HTTP {response.status}."
+            )
+
+        if get_origin(page.url) != expected_origin:
+            raise ValueError(
+                "Final page URL origin mismatch."
+            )
+
+        remaining_ms = timeout_ms - int(
+            (time.perf_counter() - started) * 1000
+        )
+
+        if remaining_ms <= 0:
+            raise TimeoutError(
+                "DOM discovery deadline exceeded."
+            )
+
+        page.set_default_timeout(
+            min(5000, remaining_ms)
+        )
+
+        # Allow client-side React components to render.
+        remaining_ms = timeout_ms - int(
+            (time.perf_counter() - started) * 1000
+        )
+
+        if remaining_ms <= 0:
+            raise TimeoutError(
+                "DOM discovery deadline exceeded."
+            )
+
+        page.wait_for_timeout(
+            min(1000, remaining_ms)
+        )
+
+        raw_elements = page.evaluate(
+            DOM_INSPECTION_SCRIPT
+        )
+
+        discovered = []
+
+        for element in raw_elements[:MAX_DISCOVERED_ELEMENTS]:
+
+            if _is_sensitive(element):
+                continue
+
+            metadata = {
+                "tag": element["tag"],
+                "type": _safe_text(element.get("type")),
+                "data_testid": _safe_text(element.get("data_testid")),
+                "labels": [
+                    _safe_text(label)
+                    for label in element.get("labels", [])
+                    if _safe_text(label)
+                ],
+                "accessible_text": _safe_text(
+                    element.get("accessible_text")
+                ),
+                "role": _safe_text(element.get("role")),
+                "element_category": _classify_element(element),
+                "required": bool(element.get("required")),
+                "disabled": bool(element.get("disabled")),
+                "readonly": bool(element.get("readonly")),
+                "aria_expanded": _safe_text(element.get("aria_expanded")),
+                "aria_checked": _safe_text(element.get("aria_checked")),
+                "aria_selected": _safe_text(element.get("aria_selected")),
+                "aria_invalid": _safe_text(element.get("aria_invalid")),
+                "aria_pressed": _safe_text(element.get("aria_pressed")),
+                "aria_hidden": _safe_text(element.get("aria_hidden")),
+                "aria_required": _safe_text(element.get("aria_required")),
+                "aria_disabled": _safe_text(element.get("aria_disabled")),
+                "aria_readonly": _safe_text(element.get("aria_readonly")),
+                "tabindex": element.get("tabindex"),
+                "tabindex_attribute": _safe_text(element.get("tabindex_attribute")),
+                "accessible_name": _safe_text(element.get("accessible_name")),
+                "has_accessible_name": bool(
+                    element.get("has_accessible_name")
+                ),
+
+            }
+            metadata["suggested_scenarios"] = _suggest_qa_scenarios(metadata)
+            verified_candidates = []
+
+            for candidate in _build_selector_candidates(element):
+
+                remaining_ms = timeout_ms - int(
+                    (time.perf_counter() - started) * 1000
+                )
+
+                if remaining_ms <= 0:
+                    raise TimeoutError(
+                        "DOM discovery deadline exceeded."
+                    )
+
+                try:
+                    if candidate["strategy"] == "role":
+                        role = _safe_text(element.get("role"))
+                        accessible_name = _safe_text(
+                            element.get("accessible_name")
+                            or element.get("aria_label")
+                            or element.get("accessible_text")
+                        )
+
+                        count = page.get_by_role(
+                            role,
+                            name=accessible_name,
+                            exact=True,
+                        ).count()
+                    else:
+                        count = page.locator(
+                            candidate["selector"]
+                        ).count()
+
+                    if count == 1:
+                        verified_candidates.append({
+                            **candidate,
+                            "match_count": 1,
+                            "verified": True,
+                        })
+
+                except Exception:
+                    continue
+
+            discovered.append({
+                **metadata,
+                "locator_candidates": verified_candidates,
+                "locator_status": (
+                    "verified"
+                    if verified_candidates
+                    else "unresolved"
+                ),
+            })
+
+        verified_count = sum(
+            1
+            for item in discovered
+            if item["locator_status"] == "verified"
+        )
+
+        result = {
+            "status": "success",
+            "application_url": _safe_display_url(application_url),
+            "page_title": page.title()[:200],
+            "page_url": _safe_display_url(page.url),
+            "total_discovered": len(discovered),
+            "verified_count": verified_count,
+            "unresolved_count": (
+                len(discovered) - verified_count
             ),
+            "elements": discovered,
+            "duration_ms": int(
+                (time.perf_counter() - started) * 1000
+            ),
+            "message": "DOM discovery completed.",
+        }
+
+    except ValueError as exc:
+        safe_messages = {
+            "Invalid discovery timeout.": "Invalid discovery timeout.",
+            "Final page URL origin mismatch.": "Final page URL origin mismatch.",
+        }
+
+        error_message = safe_messages.get(
+            str(exc),
+            "DOM discovery request was rejected.",
+        )
+
+        logger.warning(
+            "DOM discovery validation rejected: %s",
+            type(exc).__name__,
+        )
+
+        result = {
+            "status": "error",
+            "error_message": error_message,
+            "duration_ms": int(
+                (time.perf_counter() - started) * 1000
+            ),
+            "elements": [],
+        }
+
+    except Exception:
+        logger.exception("DOM discovery failed.")
+        result = {
+            "status": "error",
+            "error_message": "DOM discovery failed. Check server logs for details.",
             "duration_ms": int(
                 (time.perf_counter() - started) * 1000
             ),
@@ -855,17 +1041,60 @@ def discover_dom_elements(
         }
 
     finally:
+        cleanup_failed = False
+
+        # All Playwright resources must be closed before stopping the
+        # Playwright manager/event loop.
+        try:
+            if cdp_session:
+                cdp_session.detach()
+        except Exception:
+            cleanup_failed = True
+            logger.exception(
+                "DOM discovery CDP session cleanup failed."
+            )
+
         try:
             if context:
                 context.close()
         except Exception:
-            pass
+            cleanup_failed = True
+            logger.exception(
+                "DOM discovery browser context cleanup failed."
+            )
 
         try:
             if browser:
                 browser.close()
         except Exception:
-            pass
+            cleanup_failed = True
+            logger.exception(
+                "DOM discovery browser cleanup failed."
+            )
+
+        try:
+            if playwright:
+                playwright.stop()
+        except Exception:
+            cleanup_failed = True
+            logger.exception(
+                "DOM discovery Playwright cleanup failed."
+            )
+
+    if cleanup_failed:
+        return {
+            "status": "error",
+            "error_message": (
+                "DOM discovery cleanup failed. "
+                "Check server logs for details."
+            ),
+            "duration_ms": int(
+                (time.perf_counter() - started) * 1000
+            ),
+            "elements": [],
+        }
+
+    return result
 
 
 

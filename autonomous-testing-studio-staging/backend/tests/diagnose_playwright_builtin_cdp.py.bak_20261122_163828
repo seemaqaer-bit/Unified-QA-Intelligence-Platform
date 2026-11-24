@@ -1,0 +1,127 @@
+﻿import json
+import time
+
+from playwright.sync_api import sync_playwright
+
+
+def main():
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        cdp = browser.new_browser_cdp_session()
+
+        attached_targets = []
+        child_responses = []
+        command_id = 1001
+
+        def on_attached(params):
+            target = params.get("targetInfo", {})
+            session_id = params.get("sessionId")
+
+            attached_targets.append({
+                "type": target.get("type"),
+                "url": target.get("url"),
+                "session_id": session_id,
+            })
+
+            print(
+                "TARGET ATTACHED:",
+                target.get("type"),
+                target.get("url"),
+            )
+
+        def on_received(params):
+            try:
+                message = json.loads(params.get("message", "{}"))
+            except (TypeError, json.JSONDecodeError):
+                return
+
+            if message.get("id") == command_id:
+                child_responses.append(message)
+                print("CHILD SESSION RESPONSE:", message)
+
+        cdp.on("Target.attachedToTarget", on_attached)
+        cdp.on("Target.receivedMessageFromTarget", on_received)
+
+        try:
+            cdp.send("Target.setDiscoverTargets", {
+                "discover": True
+            })
+
+            cdp.send("Target.setAutoAttach", {
+                "autoAttach": True,
+                "waitForDebuggerOnStart": False,
+                "flatten": True,
+            })
+
+            page = browser.new_page()
+            page.goto("data:text/html,<title>CDP POC</title>")
+
+            deadline = time.monotonic() + 5
+
+            while time.monotonic() < deadline and not attached_targets:
+                cdp.send("Target.getTargets")
+                time.sleep(0.05)
+
+            if not attached_targets:
+                raise RuntimeError(
+                    "No target attached through browser CDP session."
+                )
+
+            target = next(
+                (
+                    item for item in attached_targets
+                    if item["type"] == "page"
+                ),
+                None,
+            )
+
+            if not target:
+                raise RuntimeError("No page target was attached.")
+
+            command = {
+                "id": command_id,
+                "method": "Fetch.enable",
+                "params": {
+                    "patterns": [
+                        {
+                            "urlPattern": "*",
+                            "requestStage": "Response",
+                        }
+                    ]
+                },
+            }
+
+            cdp.send("Target.sendMessageToTarget", {
+                "sessionId": target["session_id"],
+                "message": json.dumps(command),
+            })
+
+            deadline = time.monotonic() + 5
+
+            while time.monotonic() < deadline and not child_responses:
+                cdp.send("Target.getTargets")
+                time.sleep(0.05)
+
+            if not child_responses:
+                raise RuntimeError(
+                    "No response received from child CDP session."
+                )
+
+            response = child_responses[0]
+
+            if "error" in response:
+                raise RuntimeError(
+                    f"Fetch.enable failed: {response['error']}"
+                )
+
+            print("\nPOC RESULT: PASS")
+            print("Browser CDP session can communicate with child target.")
+            print("Fetch.enable succeeded on the page target.")
+
+        finally:
+            cdp.detach()
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

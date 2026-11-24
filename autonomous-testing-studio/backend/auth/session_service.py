@@ -263,6 +263,93 @@ def revoke_all_user_sessions(user_id: int) -> int:
 
     finally:
         conn.close()
+
+def rotate_csrf_token(session_token: str):
+    """
+    Generate and persist a new CSRF token for an active session.
+    Only the token hash is stored in the database.
+    Returns the raw token once, or None for an invalid session.
+    """
+    if not isinstance(session_token, str) or not session_token:
+        return None
+
+    new_csrf_token = generate_csrf_token()
+    new_csrf_hash = hash_csrf_token(new_csrf_token)
+
+    conn = get_connection()
+
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        now = _utc_now()
+
+        row = conn.execute(
+            """
+            SELECT
+                s.id AS session_id,
+                s.expires_at,
+                s.created_at,
+                s.last_seen_at,
+                s.revoked_at,
+                u.is_active
+            FROM user_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ?
+            """,
+            (hash_session_token(session_token),),
+        ).fetchone()
+
+        if row is None or row["revoked_at"] or not row["is_active"]:
+            conn.commit()
+            return None
+
+        absolute_expiry = _to_utc(row["expires_at"])
+        last_activity = _to_utc(
+            row["last_seen_at"] or row["created_at"]
+        )
+
+        if absolute_expiry is None or last_activity is None:
+            conn.commit()
+            return None
+
+        idle_expiry = last_activity + timedelta(
+            minutes=AUTH_SETTINGS.session_idle_minutes
+        )
+
+        if now >= absolute_expiry or now >= idle_expiry:
+            conn.execute(
+                """
+                UPDATE user_sessions
+                SET revoked_at = ?
+                WHERE id = ? AND revoked_at IS NULL
+                """,
+                (now.isoformat(), row["session_id"]),
+            )
+            conn.commit()
+            return None
+
+        conn.execute(
+            """
+            UPDATE user_sessions
+            SET csrf_token_hash = ?, last_seen_at = ?
+            WHERE id = ? AND revoked_at IS NULL
+            """,
+            (
+                new_csrf_hash,
+                now.isoformat(),
+                row["session_id"],
+            ),
+        )
+
+        conn.commit()
+        return new_csrf_token
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
 def validate_csrf_token(session_token: str, csrf_token: str) -> bool:
     """
     Validate a CSRF token against an active server-side session.

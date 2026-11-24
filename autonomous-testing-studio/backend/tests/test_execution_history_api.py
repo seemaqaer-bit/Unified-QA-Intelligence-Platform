@@ -1,10 +1,13 @@
-﻿import sqlite3
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
 import backend.database as database
 import backend.main as main
+import backend.auth.rate_limit as rate_limit
+from backend.auth.config import AUTH_SETTINGS
+from backend.auth.password import hash_password
 
 
 @pytest.fixture
@@ -35,7 +38,49 @@ def api_client(monkeypatch, tmp_path):
         tmp_path / "javascript_metadata_backup.db",
     )
 
+    monkeypatch.setattr(
+        rate_limit,
+        "_get_secret",
+        lambda: b"test-only-login-rate-limit-secret-123456",
+    )
+
     with TestClient(main.app) as client:
+        password = "StrongTestPassword!123"
+
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO users (
+                    email,
+                    password_hash,
+                    display_name,
+                    is_active,
+                    is_platform_admin
+                )
+                VALUES (?, ?, ?, 1, 1)
+                """,
+                (
+                    "history-admin@example.com",
+                    hash_password(password),
+                    "Execution History Admin",
+                ),
+            )
+            conn.commit()
+
+        login_response = client.post(
+            "/api/auth/login",
+            json={
+                "email": "history-admin@example.com",
+                "password": password,
+            },
+        )
+        assert login_response.status_code == 200, login_response.text
+
+        csrf_token = login_response.json()["csrf_token"]
+        client.headers.update({
+            AUTH_SETTINGS.csrf_header_name: csrf_token,
+        })
+
         yield client, db_path
 
 

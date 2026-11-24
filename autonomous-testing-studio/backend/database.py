@@ -1,8 +1,20 @@
-﻿import sqlite3
+﻿import os
+import sqlite3
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "autonomous_testing_studio.db"
+
+
+def configured_database_path():
+    configured_path = os.environ.get("ATS_DATABASE_PATH")
+
+    if configured_path:
+        return Path(configured_path).expanduser().resolve()
+
+    return BASE_DIR / "autonomous_testing_studio.db"
+
+
+DB_PATH = configured_database_path()
 
 
 class ClosingConnection(sqlite3.Connection):

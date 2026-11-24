@@ -25,6 +25,8 @@ EXPECTED_VERSIONS = [
     "008",
     "009",
     "010",
+    "011",
+    "012",
 ]
 
 
@@ -130,7 +132,45 @@ def test_application_startup_uses_isolated_database(
             ).fetchall()
         }
 
+
         assert expected_tables.issubset(actual_tables)
+
+        # Scenario identity migration must add the nullable column.
+        test_case_columns = {
+            row[1]
+            for row in conn.execute(
+                "PRAGMA table_info(test_cases)"
+            ).fetchall()
+        }
+        assert "scenario_key" in test_case_columns
+
+        # Verify the unique partial index and its exact scope.
+        scenario_index = conn.execute(
+            """
+            SELECT sql
+            FROM sqlite_master
+            WHERE type = 'index'
+              AND name = 'idx_test_cases_scenario_identity'
+            """
+        ).fetchone()
+
+        assert scenario_index is not None
+        assert "UNIQUE INDEX" in scenario_index[0].upper()
+        assert "WHERE SCENARIO_KEY IS NOT NULL" in scenario_index[0].upper()
+
+        index_columns = [
+            row[2]
+            for row in conn.execute(
+                "PRAGMA index_info(idx_test_cases_scenario_identity)"
+            ).fetchall()
+        ]
+
+        assert index_columns == [
+            "project_id",
+            "requirement_id",
+            "acceptance_criterion_id",
+            "scenario_key",
+        ]
 
     # Second application startup: all migrations should be skipped.
     with TestClient(main.app):

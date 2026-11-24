@@ -10,6 +10,8 @@ def _normalize_text(value: str) -> str:
 def _build_test_case(
     requirement_key: str,
     criterion_key: str,
+    criterion_id: int | None,
+    scenario_code: str,
     criterion: str,
     test_type: str,
     title: str,
@@ -22,6 +24,8 @@ def _build_test_case(
     return {
         "requirement_key": requirement_key,
         "criterion_key": criterion_key,
+        "criterion_id": criterion_id,
+        "scenario_code": scenario_code,
         "title": title,
         "test_type": test_type,
         "priority": priority,
@@ -35,7 +39,8 @@ def _build_test_case(
 def _generate_scenarios(
     requirement_key: str,
     criterion_key: str,
-    criterion: str
+    criterion: str,
+    criterion_id: int | None = None
 ) -> list[dict]:
 
     text = _normalize_text(criterion)
@@ -67,6 +72,8 @@ def _generate_scenarios(
                 _build_test_case(
                     requirement_key,
                     criterion_key,
+                    criterion_id,
+                    "email.registered.valid_login",
                     text,
                     "positive",
                     "Verify login with a registered email address",
@@ -89,6 +96,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'email.unregistered.rejected',
                 text,
                 "negative",
                 "Verify login with an unregistered email address",
@@ -111,6 +120,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'email.format.validation',
                 text,
                 "validation",
                 "Verify email format validation",
@@ -140,6 +151,8 @@ def _generate_scenarios(
                 _build_test_case(
                     requirement_key,
                     criterion_key,
+                    criterion_id,
+                    'password.valid.authentication',
                     text,
                     "positive",
                     "Verify authentication with a valid password",
@@ -162,6 +175,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'password.incorrect.rejected',
                 text,
                 "negative",
                 "Verify authentication with an incorrect password",
@@ -184,6 +199,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'password.required.validation',
                 text,
                 "validation",
                 "Verify password required-field validation",
@@ -215,6 +232,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'login.dashboard.redirect',
                 text,
                 "positive",
                 "Verify successful login and dashboard redirection",
@@ -248,6 +267,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'credentials.invalid.error',
                 text,
                 "negative",
                 "Verify error handling for invalid credentials",
@@ -276,6 +297,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'generic.criterion.positive',
                 text,
                 "positive",
                 f"Verify acceptance criterion: {text}",
@@ -305,6 +328,8 @@ def _generate_scenarios(
             _build_test_case(
                 requirement_key,
                 criterion_key,
+                criterion_id,
+                'boundary.range.validation',
                 text,
                 "boundary",
                 f"Verify boundary conditions: {text}",
@@ -376,18 +401,32 @@ def generate_test_cases(
         if not description:
             continue
 
+        criterion_id = criterion.get("id")
+
+        if criterion_id is None and not criterion_key:
+            raise ValueError(
+                "Each acceptance criterion must have an id "
+                "or a non-empty criterion_key."
+            )
+
         scenarios = _generate_scenarios(
             requirement_key,
             criterion_key,
-            description
+            description,
+            criterion_id
         )
 
         for scenario in scenarios:
 
+            criterion_identity = (
+                scenario["criterion_id"]
+                if scenario["criterion_id"] is not None
+                else scenario["criterion_key"]
+            )
+
             duplicate_key = (
-                criterion_key,
-                scenario["test_type"],
-                scenario["title"].lower()
+                criterion_identity,
+                scenario["scenario_code"],
             )
 
             if duplicate_key in seen:

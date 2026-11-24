@@ -1,0 +1,175 @@
+﻿import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+
+class DestinationHandler(BaseHTTPRequestHandler):
+    requests_received = 0
+
+    def do_GET(self):
+        type(self).requests_received += 1
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"External destination reached")
+
+    def log_message(self, *args):
+        pass
+
+
+class SourceHandler(BaseHTTPRequestHandler):
+    destination_url = ""
+
+    def do_GET(self):
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", type(self).destination_url)
+            self.end_headers()
+            return
+
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Source server")
+
+    def log_message(self, *args):
+        pass
+
+
+def get_origin(url):
+    parsed = urlsplit(url)
+
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Unsupported URL")
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return f"{parsed.scheme}://{parsed.hostname.lower()}:{port}"
+
+
+def main():
+    destination = ThreadingHTTPServer(
+        ("127.0.0.1", 0), DestinationHandler
+    )
+    source = ThreadingHTTPServer(
+        ("127.0.0.1", 0), SourceHandler
+    )
+
+    threads = [
+        threading.Thread(target=server.serve_forever, daemon=True)
+        for server in (source, destination)
+    ]
+
+    for thread in threads:
+        thread.start()
+
+    source_url = f"http://127.0.0.1:{source.server_port}"
+    destination_url = f"http://127.0.0.1:{destination.server_port}/destination"
+
+    SourceHandler.destination_url = destination_url
+
+    expected_origin = get_origin(source_url)
+    blocked_redirects = []
+    intercepted_redirects = []
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context()
+            page = context.new_page()
+
+            cdp = context.new_cdp_session(page)
+
+            def on_paused(params):
+                request_id = params["requestId"]
+                status = params.get("responseStatusCode")
+                request_url = params.get("request", {}).get("url", "")
+
+                try:
+                    if status and 300 <= status < 400:
+                        headers = params.get("responseHeaders", [])
+
+                        locations = [
+                            header.get("value")
+                            for header in headers
+                            if header.get("name", "").lower() == "location"
+                        ]
+
+                        if len(locations) != 1 or not locations[0]:
+                            raise ValueError("Missing or ambiguous Location")
+
+                        from urllib.parse import urljoin
+                        target_url = urljoin(request_url, locations[0])
+
+                        intercepted_redirects.append(target_url)
+
+                        if get_origin(target_url) != expected_origin:
+                            blocked_redirects.append(target_url)
+
+                            cdp.send("Fetch.failRequest", {
+                                "requestId": request_id,
+                                "errorReason": "BlockedByClient",
+                            })
+                            return
+
+                    cdp.send("Fetch.continueResponse", {
+                        "requestId": request_id,
+                    })
+
+                except Exception:
+                    try:
+                        cdp.send("Fetch.failRequest", {
+                            "requestId": request_id,
+                            "errorReason": "BlockedByClient",
+                        })
+                    except Exception:
+                        pass
+                    raise
+
+            cdp.on("Fetch.requestPaused", on_paused)
+
+            cdp.send("Fetch.enable", {
+                "patterns": [{
+                    "urlPattern": "*",
+                    "requestStage": "Response",
+                }]
+            })
+
+            try:
+                page.goto(
+                    source_url + "/redirect",
+                    wait_until="domcontentloaded",
+                    timeout=10000,
+                )
+            except Exception as exc:
+                print("Navigation stopped:", type(exc).__name__)
+
+            print("Expected origin:", expected_origin)
+            print("Intercepted redirects:", intercepted_redirects)
+            print("Blocked redirects:", blocked_redirects)
+            print(
+                "External destination requests:",
+                DestinationHandler.requests_received,
+            )
+
+            assert blocked_redirects, "Cross-origin redirect was not blocked."
+            assert DestinationHandler.requests_received == 0, (
+                "External destination received a request!"
+            )
+
+            print("\nCROSS-ORIGIN BLOCKING POC: PASS")
+
+            cdp.detach()
+            context.close()
+            browser.close()
+
+    finally:
+        for server in (source, destination):
+            server.shutdown()
+            server.server_close()
+
+        for thread in threads:
+            thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    main()

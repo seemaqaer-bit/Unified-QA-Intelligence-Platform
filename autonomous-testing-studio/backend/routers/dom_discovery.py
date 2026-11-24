@@ -1,6 +1,12 @@
-﻿from fastapi import APIRouter, HTTPException
+﻿
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from backend.auth.dependencies import (
+    require_csrf,
+    require_project_permission,
+)
+from backend.auth.permissions import Permissions
 from backend.database import get_connection
 from backend.routers.test_execution import find_active_authorization
 from backend.execution.dom_discovery_supervisor import (
@@ -18,10 +24,13 @@ class DOMDiscoveryRequest(BaseModel):
     timeout_ms: int = Field(default=30000, ge=1000, le=30000)
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_csrf)])
 def discover_project_dom(
     project_id: int,
     request: DOMDiscoveryRequest,
+    current_user: dict = Depends(
+        require_project_permission(Permissions.DOM_DISCOVERY_VIEW)
+    ),
 ):
     conn = get_connection()
 

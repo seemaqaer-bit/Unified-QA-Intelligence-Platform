@@ -146,11 +146,7 @@ def assess_test_case_readiness(
 
     else:
         for index, step in enumerate(steps, start=1):
-
-            if not isinstance(action, str) or action not in SUPPORTED_ACTIONS:
-                raise ValueError(
-                f"Unsupported execution action at step {index}."
-            )
+            action = step.get("action")
 
             if not isinstance(action, str) or action not in SUPPORTED_ACTIONS:
                 blockers.append({

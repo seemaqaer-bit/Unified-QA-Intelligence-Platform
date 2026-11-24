@@ -21,6 +21,7 @@ from backend.auth.rate_limit_service import (
 from backend.auth.session_service import (
     create_session,
     revoke_session,
+    rotate_csrf_token,
 )
 from backend.database import get_connection
 
@@ -200,6 +201,55 @@ def login(
                 pass
 
         # Do not expose internal authentication or database errors.
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication service temporarily unavailable.",
+        )
+
+@router.post("/csrf")
+def recover_csrf_token(request: Request, response: Response):
+    """
+    Recover and rotate the CSRF token for an active session.
+    Requires an exact match with the configured frontend Origin.
+    """
+    origin = request.headers.get("origin")
+
+    if origin != AUTH_SETTINGS.frontend_base_url:
+        raise HTTPException(
+            status_code=403,
+            detail="CSRF recovery request rejected.",
+        )
+
+    session_token = request.cookies.get(
+        AUTH_SETTINGS.session_cookie_name
+    )
+
+    if not session_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required.",
+        )
+
+    try:
+        csrf_token = rotate_csrf_token(session_token)
+
+        if csrf_token is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required.",
+            )
+
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+
+        return {
+            "csrf_token": csrf_token,
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception:
         raise HTTPException(
             status_code=503,
             detail="Authentication service temporarily unavailable.",

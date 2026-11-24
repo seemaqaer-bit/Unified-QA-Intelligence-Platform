@@ -63,7 +63,7 @@ def fake_connection():
     return FakeConnection()
 
 
-def test_report_import_rejects_missing_authorization(
+def test_report_import_requires_authentication_before_target_authorization(
     monkeypatch,
     fake_connection,
 ):
@@ -112,10 +112,10 @@ def test_report_import_rejects_missing_authorization(
             },
         )
 
-    assert response.status_code == 409
-    assert "authorization" in response.json()["detail"].lower()
+    assert response.status_code == 401
     assert fake_connection.write_statements == []
-    assert fake_connection.closed
+    assert fake_connection.closed is False
+
 
 
 def test_browser_execution_rejects_missing_authorization(

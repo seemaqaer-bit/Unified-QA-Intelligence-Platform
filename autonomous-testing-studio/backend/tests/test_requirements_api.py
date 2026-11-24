@@ -7,11 +7,85 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import app
+import backend.main as main
 import backend.routers.requirements as requirements_router
 import backend.routers.requirement_reviews as requirement_reviews_router
 import backend.routers.test_cases as test_cases_router
 
 
+
+@pytest.fixture(autouse=True)
+def legacy_authorization_overrides():
+    """Bypass authentication for requirement business-logic tests."""
+    from backend.auth import dependencies as auth_dependencies
+
+    original_overrides = app.dependency_overrides.copy()
+
+    test_user = {
+        "user_id": 1,
+        "id": 1,
+        "email": "legacy-test-admin@example.com",
+        "display_name": "QA Reviewer",
+        "is_active": True,
+        "is_platform_admin": True,
+    }
+
+    modules = (
+        requirements_router,
+        requirement_reviews_router,
+        test_cases_router,
+    )
+
+    def collect_dependencies(dependencies):
+        for dep in dependencies:
+            yield dep
+            yield from collect_dependencies(dep.dependencies)
+
+    for module in modules:
+        for route in module.router.routes:
+            dependant = getattr(route, "dependant", None)
+            if dependant is None:
+                continue
+
+            for dep in collect_dependencies(dependant.dependencies):
+                call = dep.call
+                if call is None:
+                    continue
+
+                if call is auth_dependencies.get_current_user:
+                    app.dependency_overrides[call] = lambda: test_user
+
+                elif call is auth_dependencies.require_csrf:
+                    app.dependency_overrides[call] = lambda: None
+
+                elif (
+                    getattr(call, "__module__", "")
+                    == "backend.auth.dependencies"
+                    and getattr(call, "__qualname__", "").startswith(
+                        "require_project_permission.<locals>.dependency"
+                    )
+                ):
+                    app.dependency_overrides[call] = lambda: test_user
+
+    yield
+
+    app.dependency_overrides.clear()
+    app.dependency_overrides.update(original_overrides)
+
+
+
+
+@pytest.fixture(autouse=True)
+def disable_application_startup_migrations(monkeypatch):
+    """
+    API tests use isolated databases and router-level DB connections.
+    Startup migrations are tested separately.
+    """
+    monkeypatch.setattr(
+        main,
+        "initialize_application_database",
+        lambda: None,
+    )
 @pytest.fixture
 def isolated_db(tmp_path):
     db_path = tmp_path / "requirements_test.db"
@@ -78,6 +152,7 @@ def isolated_db(tmp_path):
             reviewed_at TEXT,
             acceptance_criterion_id INTEGER,
             execution_steps TEXT,
+            scenario_key TEXT,
             FOREIGN KEY(project_id) REFERENCES projects(id),
             FOREIGN KEY(requirement_id) REFERENCES extracted_requirements(id),
             FOREIGN KEY(acceptance_criterion_id)
@@ -1212,6 +1287,8 @@ def test_approved_requirement_generates_linked_pending_test_case(
         return [{
             "requirement_key": "REQ-GEN-002",
             "criterion_key": "REQ-GEN-002-AC-001",
+            "criterion_id": criteria[0]["id"],
+            "scenario_code": "login.valid_credentials",
             "title": "Verify successful user login",
             "test_type": "positive",
             "priority": "high",
@@ -1346,6 +1423,8 @@ def test_regeneration_updates_pending_test_case_without_duplicate(
         return [{
             "requirement_key": "REQ-REGEN-001",
             "criterion_key": "REQ-REGEN-001-AC-001",
+            "criterion_id": criteria[0]["id"],
+            "scenario_code": "login.valid_credentials",
             "title": title,
             "test_type": "positive",
             "priority": "high",
@@ -1466,6 +1545,8 @@ def test_regeneration_preserves_approved_test_case(
         return [{
             "requirement_key": "REQ-PROTECT-001",
             "criterion_key": "REQ-PROTECT-001-AC-001",
+            "criterion_id": criteria[0]["id"],
+            "scenario_code": "login.valid_credentials",
             "title": "New generated login title",
             "test_type": "positive",
             "priority": "high",
@@ -1522,9 +1603,10 @@ def test_regeneration_preserves_approved_test_case(
             project_id, requirement_id, title,
             preconditions, test_steps, test_data,
             expected_result, status, test_type,
-            priority, review_status, acceptance_criterion_id
+            priority, review_status, acceptance_criterion_id,
+            scenario_key
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             1, requirement_id,
@@ -1537,7 +1619,8 @@ def test_regeneration_preserves_approved_test_case(
             "positive",
             "medium",
             "approved",
-            criterion_id
+            criterion_id,
+            "v1:login.valid_credentials"
         )
     )
 
@@ -1607,6 +1690,8 @@ def test_generation_skips_unmatched_acceptance_criterion(
         return [{
             "requirement_key": "REQ-MAP-001",
             "criterion_key": "UNKNOWN-AC-999",
+            "criterion_id": -1,
+            "scenario_code": "login.unmatched_criterion",
             "title": "Test with unmatched criterion",
             "test_type": "positive",
             "priority": "medium",
@@ -2773,7 +2858,7 @@ def test_generation_rolls_back_all_cases_when_later_case_fails(
 
     requirement_id = cursor.lastrowid
 
-    conn.execute(
+    criterion_cursor = conn.execute(
         """
         INSERT INTO acceptance_criteria (
             requirement_id, criterion_key, description
@@ -2786,6 +2871,7 @@ def test_generation_rolls_back_all_cases_when_later_case_fails(
             "Valid credentials allow login."
         )
     )
+    criterion_id = criterion_cursor.lastrowid
 
     conn.commit()
     conn.close()
@@ -2794,6 +2880,8 @@ def test_generation_rolls_back_all_cases_when_later_case_fails(
         {
             "requirement_key": "REQ-ATOMIC-001",
             "criterion_key": "REQ-ATOMIC-001-AC-001",
+            "criterion_id": criterion_id,
+            "scenario_code": "login.atomicity.first",
             "title": "Verify successful login",
             "test_type": "positive",
             "priority": "high",
@@ -2805,6 +2893,8 @@ def test_generation_rolls_back_all_cases_when_later_case_fails(
         {
             "requirement_key": "REQ-ATOMIC-001",
             "criterion_key": "REQ-ATOMIC-001-AC-001",
+            "criterion_id": criterion_id,
+            "scenario_code": "login.atomicity.second",
             # Intentionally missing title to trigger a processing failure.
             "test_type": "positive",
             "priority": "high",
@@ -2979,7 +3069,7 @@ def test_generation_does_not_insert_duplicate_cases_in_same_response(
 
     requirement_id = cursor.lastrowid
 
-    conn.execute(
+    criterion_cursor = conn.execute(
         """
         INSERT INTO acceptance_criteria (
             requirement_id, criterion_key, description
@@ -2992,6 +3082,7 @@ def test_generation_does_not_insert_duplicate_cases_in_same_response(
             "Valid credentials allow login."
         )
     )
+    criterion_id = criterion_cursor.lastrowid
 
     conn.commit()
     conn.close()
@@ -2999,6 +3090,8 @@ def test_generation_does_not_insert_duplicate_cases_in_same_response(
     duplicate_case = {
         "requirement_key": "REQ-DUP-001",
         "criterion_key": "REQ-DUP-001-AC-001",
+        "criterion_id": criterion_id,
+        "scenario_code": "login.valid_credentials",
         "title": "Verify successful login",
         "test_type": "positive",
         "priority": "high",
@@ -3028,7 +3121,8 @@ def test_generation_does_not_insert_duplicate_cases_in_same_response(
 
     assert data["generated_count"] == 2
     assert data["inserted_count"] == 1
-    assert data["updated_count"] == 1
+    assert data["updated_count"] == 0
+    assert data["skipped_count"] == 1
 
     conn = sqlite3.connect(isolated_db)
 
@@ -3042,7 +3136,7 @@ def test_generation_does_not_insert_duplicate_cases_in_same_response(
               FROM acceptance_criteria
               WHERE requirement_id = ?
           )
-          AND test_type = 'positive'
+          AND scenario_key = 'v1:login.valid_credentials'
         """,
         (requirement_id, requirement_id)
     ).fetchone()[0]
@@ -3050,5 +3144,134 @@ def test_generation_does_not_insert_duplicate_cases_in_same_response(
     conn.close()
 
     assert count == 1
+
+def test_same_scenario_code_on_different_criteria_creates_distinct_cases(
+    monkeypatch,
+    isolated_db
+):
+    @contextmanager
+    def test_connection():
+        conn = sqlite3.connect(isolated_db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "get_connection",
+        test_connection
+    )
+
+    conn = sqlite3.connect(isolated_db)
+
+    cursor = conn.execute(
+        """
+        INSERT INTO extracted_requirements (
+            project_id, document_id, requirement_key,
+            title, description, priority, review_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            1, 1, "REQ-COMPOSITE-001",
+            "User Login",
+            "Users can log in.",
+            "high",
+            "approved"
+        )
+    )
+    requirement_id = cursor.lastrowid
+
+    criterion_ids = []
+
+    for criterion_key, description in [
+        (
+            "REQ-COMPOSITE-001-AC-001",
+            "Valid credentials allow login."
+        ),
+        (
+            "REQ-COMPOSITE-001-AC-002",
+            "Successful login redirects to dashboard."
+        )
+    ]:
+        criterion_cursor = conn.execute(
+            """
+            INSERT INTO acceptance_criteria (
+                requirement_id, criterion_key, description
+            )
+            VALUES (?, ?, ?)
+            """,
+            (requirement_id, criterion_key, description)
+        )
+        criterion_ids.append(criterion_cursor.lastrowid)
+
+    conn.commit()
+    conn.close()
+
+    generated_cases = []
+
+    for index, criterion_id in enumerate(criterion_ids, start=1):
+        generated_cases.append({
+            "requirement_key": "REQ-COMPOSITE-001",
+            "criterion_key": f"REQ-COMPOSITE-001-AC-00{index}",
+            "criterion_id": criterion_id,
+            "scenario_code": "login.valid_credentials",
+            "title": f"Verify login scenario for criterion {index}",
+            "test_type": "positive",
+            "priority": "high",
+            "preconditions": "User account exists.",
+            "test_steps": ["Open login page.", "Enter valid credentials."],
+            "test_data": "Valid test account",
+            "expected_result": "Login succeeds."
+        })
+
+    monkeypatch.setattr(
+        test_cases_router,
+        "generate_test_cases",
+        lambda requirement, criteria: generated_cases
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/projects/1/test-cases/generate/{requirement_id}"
+        )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["generated_count"] == 2
+    assert data["inserted_count"] == 2
+    assert data["updated_count"] == 0
+    assert data["skipped_count"] == 0
+
+    conn = sqlite3.connect(isolated_db)
+
+    rows = conn.execute(
+        """
+        SELECT acceptance_criterion_id, scenario_key
+        FROM test_cases
+        WHERE requirement_id = ?
+        ORDER BY acceptance_criterion_id
+        """,
+        (requirement_id,)
+    ).fetchall()
+
+    conn.close()
+
+    assert len(rows) == 2
+    assert [row[0] for row in rows] == criterion_ids
+    assert all(
+        row[1] == "v1:login.valid_credentials"
+        for row in rows
+    )
 
 

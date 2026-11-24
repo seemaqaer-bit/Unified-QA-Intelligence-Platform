@@ -1,0 +1,14 @@
+﻿BRD: Demo Banking Application
+
+Requirement ID: REQ-001
+Title: User Login
+
+Description:
+The banking application should allow registered users to log in.
+
+Acceptance Criteria:
+1. User must enter a registered email address.
+2. User must enter a valid password.
+3. Successful login should redirect the user to the dashboard.
+4. Invalid credentials should display an appropriate error message.
+5. Password field should mask entered characters.

@@ -1,5 +1,6 @@
 
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +21,10 @@ import backend.routers.authentication as authentication
 
 from backend.startup import initialize_application_database
 from backend.auth.password import hash_password
-from backend.auth.sessions import hash_session_token
+from backend.auth.sessions import (
+    hash_session_token,
+    hash_csrf_token,
+)
 from backend.auth.config import AUTH_SETTINGS
 from fastapi import Depends
 
@@ -368,6 +372,7 @@ from backend.auth.session_service import (
     get_active_session,
     validate_csrf_token,
     revoke_session,
+    rotate_csrf_token,
 )
 
 
@@ -720,3 +725,299 @@ def test_auth_me_returns_safe_authenticated_user_profile(auth_client):
     assert "csrf_token" not in response_text
     assert "token_hash" not in response_text
     assert "csrf_token_hash" not in response_text
+
+def test_csrf_token_rotation_invalidates_old_token(auth_client):
+    client, db_path = auth_client
+
+    create_test_user(db_path)
+
+    login_response = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+
+    assert login_response.status_code == 200
+
+    session_token = login_response.cookies.get(
+        AUTH_SETTINGS.session_cookie_name
+    )
+    old_csrf_token = login_response.json()["csrf_token"]
+
+    new_csrf_token = rotate_csrf_token(session_token)
+
+    assert new_csrf_token
+    assert new_csrf_token != old_csrf_token
+
+    assert validate_csrf_token(
+        session_token,
+        old_csrf_token,
+    ) is False
+
+    assert validate_csrf_token(
+        session_token,
+        new_csrf_token,
+    ) is True
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        stored_hash = conn.execute(
+            """
+            SELECT csrf_token_hash
+            FROM user_sessions
+            WHERE token_hash = ?
+            """,
+            (hash_session_token(session_token),),
+        ).fetchone()[0]
+
+    assert stored_hash == hash_csrf_token(new_csrf_token)
+    assert stored_hash != new_csrf_token
+
+
+def test_csrf_rotation_rejects_revoked_session(auth_client):
+    client, db_path = auth_client
+
+    create_test_user(db_path)
+
+    login_response = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+
+    assert login_response.status_code == 200
+
+    session_token = login_response.cookies.get(
+        AUTH_SETTINGS.session_cookie_name
+    )
+
+    assert revoke_session(session_token) is True
+
+    assert rotate_csrf_token(session_token) is None
+
+
+def test_csrf_rotation_rejects_absolute_expired_session(auth_client):
+    client, db_path = auth_client
+    create_test_user(db_path)
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+    assert login.status_code == 200
+
+    session_token = login.cookies.get(
+        AUTH_SETTINGS.session_cookie_name
+    )
+    expired_at = (
+        datetime.now(timezone.utc) - timedelta(minutes=1)
+    ).isoformat()
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            """
+            UPDATE user_sessions
+            SET expires_at = ?
+            WHERE token_hash = ?
+            """,
+            (expired_at, hash_session_token(session_token)),
+        )
+        conn.commit()
+
+    assert rotate_csrf_token(session_token) is None
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        revoked_at = conn.execute(
+            """
+            SELECT revoked_at
+            FROM user_sessions
+            WHERE token_hash = ?
+            """,
+            (hash_session_token(session_token),),
+        ).fetchone()[0]
+
+    assert revoked_at is not None
+
+
+def test_csrf_rotation_rejects_idle_expired_session(auth_client):
+    client, db_path = auth_client
+    create_test_user(db_path)
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+    assert login.status_code == 200
+
+    session_token = login.cookies.get(
+        AUTH_SETTINGS.session_cookie_name
+    )
+    idle_expired_at = (
+        datetime.now(timezone.utc)
+        - timedelta(minutes=AUTH_SETTINGS.session_idle_minutes + 2)
+    ).isoformat()
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            """
+            UPDATE user_sessions
+            SET last_seen_at = ?
+            WHERE token_hash = ?
+            """,
+            (idle_expired_at, hash_session_token(session_token)),
+        )
+        conn.commit()
+
+    assert rotate_csrf_token(session_token) is None
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        revoked_at = conn.execute(
+            """
+            SELECT revoked_at
+            FROM user_sessions
+            WHERE token_hash = ?
+            """,
+            (hash_session_token(session_token),),
+        ).fetchone()[0]
+
+    assert revoked_at is not None
+
+
+def test_csrf_rotation_rejects_inactive_user_session(auth_client):
+    client, db_path = auth_client
+    create_test_user(db_path)
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+    assert login.status_code == 200
+
+    session_token = login.cookies.get(
+        AUTH_SETTINGS.session_cookie_name
+    )
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            """
+            UPDATE users
+            SET is_active = 0
+            WHERE email = ?
+            """,
+            ("tester@example.com",),
+        )
+        conn.commit()
+
+    assert rotate_csrf_token(session_token) is None
+
+
+def test_csrf_recovery_rejects_missing_origin(auth_client):
+    client, db_path = auth_client
+    create_test_user(db_path)
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+    assert login.status_code == 200
+
+    response = client.post("/api/auth/csrf")
+
+    assert response.status_code == 403
+
+
+def test_csrf_recovery_rejects_wrong_origin(auth_client):
+    client, db_path = auth_client
+    create_test_user(db_path)
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+    assert login.status_code == 200
+
+    response = client.post(
+        "/api/auth/csrf",
+        headers={"Origin": "https://attacker.example"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_csrf_recovery_rejects_unauthenticated_request(auth_client):
+    client, _ = auth_client
+
+    response = client.post(
+        "/api/auth/csrf",
+        headers={"Origin": AUTH_SETTINGS.frontend_base_url},
+    )
+
+    assert response.status_code == 401
+
+
+def test_csrf_recovery_rotates_token_and_prevents_caching(auth_client):
+    client, db_path = auth_client
+    create_test_user(db_path)
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "tester@example.com",
+            "password": "StrongTestPassword!123",
+        },
+    )
+    assert login.status_code == 200
+
+    session_token = login.cookies.get(
+        AUTH_SETTINGS.session_cookie_name
+    )
+    old_token = login.json()["csrf_token"]
+
+    response = client.post(
+        "/api/auth/csrf",
+        headers={"Origin": AUTH_SETTINGS.frontend_base_url},
+    )
+
+    assert response.status_code == 200
+
+    new_token = response.json()["csrf_token"]
+
+    assert new_token
+    assert new_token != old_token
+
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
+
+    assert validate_csrf_token(session_token, old_token) is False
+    assert validate_csrf_token(session_token, new_token) is True
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        stored_hash = conn.execute(
+            """
+            SELECT csrf_token_hash
+            FROM user_sessions
+            WHERE token_hash = ?
+            """,
+            (hash_session_token(session_token),),
+        ).fetchone()[0]
+
+    assert stored_hash == hash_csrf_token(new_token)
+    assert stored_hash != new_token

@@ -1,80 +1,145 @@
-﻿import sqlite3
+﻿
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import app
+
+import backend.database as database
+import backend.migrate_requirement_reviews as requirement_reviews
+import backend.migrate_test_case_reviews as test_case_reviews
+import backend.migrate_test_case_review_history as review_history
+import backend.migrate_test_case_traceability as traceability
+import backend.migrate_javascript_scripts as javascript_scripts
+import backend.migrate_javascript_execution_metadata as javascript_metadata
+
+import backend.auth.rate_limit as rate_limit
+import backend.auth.password as password_module
 import backend.routers.dom_discovery as dom_discovery_router
+
+from backend.auth.config import AUTH_SETTINGS
+from backend.startup import initialize_application_database
+
+
+TEST_PASSWORD = "StrongTestPassword!123"
+TEST_EMAIL = "dom-discovery@example.com"
 
 
 @pytest.fixture
 def api_setup(monkeypatch, tmp_path):
     db_path = tmp_path / "dom_discovery_api.db"
 
-    conn = sqlite3.connect(db_path)
+    # Redirect the application database.
+    monkeypatch.setattr(database, "DB_PATH", db_path)
 
-    conn.executescript("""
-        CREATE TABLE projects (
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL,
-            application_url TEXT,
-            environment TEXT
-        );
+    # Redirect migrations that use direct database paths.
+    migration_modules = (
+        requirement_reviews,
+        test_case_reviews,
+        review_history,
+        traceability,
+        javascript_scripts,
+        javascript_metadata,
+    )
 
-        CREATE TABLE project_test_authorizations (
-            id INTEGER PRIMARY KEY,
-            project_id INTEGER NOT NULL,
-            application_url TEXT NOT NULL,
-            environment TEXT NOT NULL,
-            authorized_by TEXT NOT NULL,
-            authorization_scope TEXT NOT NULL,
-            status TEXT NOT NULL,
-            expires_at TEXT
-        );
+    for module in migration_modules:
+        monkeypatch.setattr(module, "DB_PATH", db_path)
 
-        CREATE TABLE test_executions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            project_id INTEGER NOT NULL
-        );
+    monkeypatch.setattr(
+        javascript_metadata,
+        "BACKUP_PATH",
+        tmp_path / "dom_discovery_backup.db",
+    )
 
-        CREATE TABLE execution_results (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            execution_id INTEGER NOT NULL,
-            test_case_id INTEGER,
-            status TEXT
-        );
+    # Use a test-only login rate-limit secret.
+    monkeypatch.setattr(
+        rate_limit,
+        "_get_secret",
+        lambda: b"test-only-login-rate-limit-secret-123456",
+    )
 
-        INSERT INTO projects (
-            id, name, application_url, environment
+    # Run actual application migrations on the temporary DB.
+    initialize_application_database()
+
+    # Create a real user.
+    password_hash = password_module.hash_password(TEST_PASSWORD)
+
+    with sqlite3.connect(db_path) as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO users (
+                email,
+                password_hash,
+                display_name,
+                is_active,
+                is_platform_admin
+            )
+            VALUES (?, ?, ?, 1, 0)
+            """,
+            (
+                TEST_EMAIL,
+                password_hash,
+                "DOM Discovery Tester",
+            ),
         )
-        VALUES (
-            1, 'DOM Discovery Test',
-            'https://qa.example.net', 'staging'
-        );
+        user_id = cursor.lastrowid
 
-        INSERT INTO project_test_authorizations (
-            id, project_id, application_url, environment,
-            authorized_by, authorization_scope, status, expires_at
+        # Create the project.
+        cursor = conn.execute(
+            """
+            INSERT INTO projects (
+                name,
+                application_url,
+                environment
+            )
+            VALUES (?, ?, ?)
+            """,
+            (
+                "DOM Discovery Test",
+                "https://qa.example.net",
+                "staging",
+            ),
         )
-        VALUES (
-            100, 1, 'https://qa.example.net', 'staging',
-            'QA Admin', 'Authorized DOM inspection',
-            'active', NULL
-        );
-    """)
+        project_id = cursor.lastrowid
 
-    conn.execute("""
-        CREATE TABLE project_authorization_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            authorization_id INTEGER NOT NULL,
-            event_type TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            comment TEXT
+        # Grant active project membership.
+        conn.execute(
+            """
+            INSERT INTO project_memberships (
+                project_id,
+                user_id,
+                role,
+                status
+            )
+            VALUES (?, ?, 'tester', 'active')
+            """,
+            (project_id, user_id),
         )
-    """)
 
-    conn.commit()
-    conn.close()
+        # Create active target authorization.
+        conn.execute(
+            """
+            INSERT INTO project_test_authorizations (
+                project_id,
+                application_url,
+                environment,
+                authorized_by,
+                authorization_scope,
+                status,
+                authorized_at,
+                expires_at
+            )
+            VALUES (?, ?, ?, ?, ?, 'active', CURRENT_TIMESTAMP, NULL)
+            """,
+            (
+                project_id,
+                "https://qa.example.net",
+                "staging",
+                "QA Admin",
+                "Authorized DOM inspection",
+            ),
+        )
 
     def test_connection():
         connection = sqlite3.connect(db_path)
@@ -82,13 +147,116 @@ def api_setup(monkeypatch, tmp_path):
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
-    monkeypatch.setattr(
-        dom_discovery_router,
-        "get_connection",
-        test_connection,
+    # Use the real application and actual login/session flow.
+    with TestClient(app) as client:
+        login_response = client.post(
+            "/api/auth/login",
+            json={
+                "email": TEST_EMAIL,
+                "password": TEST_PASSWORD,
+            },
+        )
+
+        assert login_response.status_code == 200, login_response.text
+
+        csrf_token = login_response.json()["csrf_token"]
+
+        csrf_headers = {
+            AUTH_SETTINGS.csrf_header_name: csrf_token,
+        }
+
+        yield {
+            "client": client,
+            "db_path": db_path,
+            "user_id": user_id,
+            "project_id": project_id,
+            "test_connection": test_connection,
+            "csrf_headers": csrf_headers,
+        }
+
+
+def test_unauthenticated_request_returns_401(api_setup):
+    client = api_setup["client"]
+    client.cookies.clear()
+
+    response = client.post(
+        "/api/projects/1/dom-discovery",
+        json={},
     )
 
-    return test_connection
+    assert response.status_code == 401
+
+
+def test_missing_csrf_token_returns_403(api_setup):
+    client = api_setup["client"]
+
+    response = client.post(
+        "/api/projects/1/dom-discovery",
+        json={},
+    )
+
+    assert response.status_code == 403
+
+
+def test_invalid_csrf_token_returns_403(api_setup):
+    client = api_setup["client"]
+
+    response = client.post(
+        "/api/projects/1/dom-discovery",
+        json={},
+        headers={
+            AUTH_SETTINGS.csrf_header_name: "invalid-csrf-token",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_missing_project_membership_returns_403(api_setup):
+    client = api_setup["client"]
+    conn = api_setup["test_connection"]()
+
+    conn.execute(
+        """
+        DELETE FROM project_memberships
+        WHERE project_id = ? AND user_id = ?
+        """,
+        (api_setup["project_id"], api_setup["user_id"]),
+    )
+    conn.commit()
+    conn.close()
+
+    response = client.post(
+        f"/api/projects/{api_setup['project_id']}/dom-discovery",
+        json={},
+        headers=api_setup["csrf_headers"],
+    )
+
+    assert response.status_code == 403
+
+
+def test_inactive_project_membership_returns_403(api_setup):
+    client = api_setup["client"]
+    conn = api_setup["test_connection"]()
+
+    conn.execute(
+        """
+        UPDATE project_memberships
+        SET status = 'inactive'
+        WHERE project_id = ? AND user_id = ?
+        """,
+        (api_setup["project_id"], api_setup["user_id"]),
+    )
+    conn.commit()
+    conn.close()
+
+    response = client.post(
+        f"/api/projects/{api_setup['project_id']}/dom-discovery",
+        json={},
+        headers=api_setup["csrf_headers"],
+    )
+
+    assert response.status_code == 403
 
 
 def test_authorized_project_runs_dom_discovery(
@@ -118,25 +286,30 @@ def test_authorized_project_runs_dom_discovery(
         fake_supervisor,
     )
 
-    client = TestClient(app)
+    client = api_setup["client"]
+    project_id = api_setup["project_id"]
 
     response = client.post(
-        "/api/projects/1/dom-discovery",
+        f"/api/projects/{project_id}/dom-discovery",
         json={"timeout_ms": 10000},
+        headers=api_setup["csrf_headers"],
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert response.json()["status"] == "success"
     assert len(calls) == 1
     assert calls[0] == ("https://qa.example.net", 10000)
 
-    conn = api_setup()
+    conn = api_setup["test_connection"]()
+
     assert conn.execute(
         "SELECT COUNT(*) FROM test_executions"
     ).fetchone()[0] == 0
+
     assert conn.execute(
         "SELECT COUNT(*) FROM execution_results"
     ).fetchone()[0] == 0
+
     conn.close()
 
 
@@ -153,9 +326,10 @@ def test_missing_project_returns_404(
         unexpected_supervisor,
     )
 
-    response = TestClient(app).post(
+    response = api_setup["client"].post(
         "/api/projects/999/dom-discovery",
         json={},
+        headers=api_setup["csrf_headers"],
     )
 
     assert response.status_code == 404
@@ -165,8 +339,11 @@ def test_missing_authorization_returns_403(
     api_setup,
     monkeypatch,
 ):
-    conn = api_setup()
-    conn.execute("DELETE FROM project_test_authorizations")
+    conn = api_setup["test_connection"]()
+
+    conn.execute(
+        "DELETE FROM project_test_authorizations"
+    )
     conn.commit()
     conn.close()
 
@@ -179,9 +356,44 @@ def test_missing_authorization_returns_403(
         unexpected_supervisor,
     )
 
-    response = TestClient(app).post(
-        "/api/projects/1/dom-discovery",
+    response = api_setup["client"].post(
+        f"/api/projects/{api_setup['project_id']}/dom-discovery",
         json={},
+        headers=api_setup["csrf_headers"],
+    )
+
+    assert response.status_code == 403
+
+
+def test_expired_authorization_returns_403(
+    api_setup,
+    monkeypatch,
+):
+    conn = api_setup["test_connection"]()
+
+    conn.execute(
+        """
+        UPDATE project_test_authorizations
+        SET expires_at = ?
+        """,
+        ("2000-01-01T00:00:00+00:00",),
+    )
+    conn.commit()
+    conn.close()
+
+    def unexpected_supervisor(*args, **kwargs):
+        pytest.fail("Supervisor must not run with expired authorization.")
+
+    monkeypatch.setattr(
+        dom_discovery_router,
+        "execute_dom_discovery_supervised",
+        unexpected_supervisor,
+    )
+
+    response = api_setup["client"].post(
+        f"/api/projects/{api_setup['project_id']}/dom-discovery",
+        json={},
+        headers=api_setup["csrf_headers"],
     )
 
     assert response.status_code == 403
@@ -205,45 +417,13 @@ def test_discovery_timeout_returns_504(
         fake_supervisor,
     )
 
-    response = TestClient(app).post(
-        "/api/projects/1/dom-discovery",
+    response = api_setup["client"].post(
+        f"/api/projects/{api_setup['project_id']}/dom-discovery",
         json={},
+        headers=api_setup["csrf_headers"],
     )
 
     assert response.status_code == 504
-
-
-def test_expired_authorization_returns_403(
-    api_setup,
-    monkeypatch,
-):
-    conn = api_setup()
-    conn.execute(
-        """
-        UPDATE project_test_authorizations
-        SET expires_at = ?
-        WHERE id = 100
-        """,
-        ("2000-01-01T00:00:00+00:00",),
-    )
-    conn.commit()
-    conn.close()
-
-    def unexpected_supervisor(*args, **kwargs):
-        pytest.fail("Supervisor must not run with expired authorization.")
-
-    monkeypatch.setattr(
-        dom_discovery_router,
-        "execute_dom_discovery_supervised",
-        unexpected_supervisor,
-    )
-
-    response = TestClient(app).post(
-        "/api/projects/1/dom-discovery",
-        json={},
-    )
-
-    assert response.status_code == 403
 
 
 def test_supervisor_error_returns_500(
@@ -264,10 +444,10 @@ def test_supervisor_error_returns_500(
         fake_supervisor,
     )
 
-    response = TestClient(app).post(
-        "/api/projects/1/dom-discovery",
+    response = api_setup["client"].post(
+        f"/api/projects/{api_setup['project_id']}/dom-discovery",
         json={},
+        headers=api_setup["csrf_headers"],
     )
 
     assert response.status_code == 500
-

@@ -11,7 +11,11 @@ from backend.migrate_javascript_scripts import migrate as migrate_javascript_scr
 from backend.migrate_javascript_execution_metadata import migrate as migrate_javascript_execution_metadata
 from backend.migrate_user_authentication import migrate as migrate_user_authentication
 from backend.migrate_login_rate_limits import migrate as migrate_login_rate_limits
+from backend.migrate_login_rate_limit_reservations import (
+    migrate as migrate_login_rate_limit_reservations,
+)
 
+from backend.migrate_test_case_scenario_identity import migrate as migrate_test_case_scenario_identity
 
 MIGRATIONS = [
     ("001", "Requirement reviews", migrate_requirement_reviews),
@@ -24,7 +28,13 @@ MIGRATIONS = [
     ("008", "JavaScript execution metadata", migrate_javascript_execution_metadata),
     ("009", "User authentication and authorization", migrate_user_authentication),
     ("010", "Login rate limiting", migrate_login_rate_limits),
+    (
+    "011",
+    "Login rate-limit reservation recovery",
+    migrate_login_rate_limit_reservations,
+    ),
     
+    ("012", "Test case scenario identity", migrate_test_case_scenario_identity),
     ]
 
 

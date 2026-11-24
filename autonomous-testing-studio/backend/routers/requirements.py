@@ -1,5 +1,10 @@
 ﻿
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from backend.auth.dependencies import (
+    require_csrf,
+    require_project_permission,
+)
+from backend.auth.permissions import Permissions
 
 from backend.database import get_connection
 from backend.services.intelligent_requirement_normalizer import (
@@ -17,7 +22,22 @@ router = APIRouter(
 )
 
 
-@router.post("/extract/{document_id}")
+@router.post(
+    "/extract/{document_id}",
+    dependencies=[
+        Depends(require_csrf),
+        Depends(
+            require_project_permission(
+                Permissions.REQUIREMENT_CREATE
+            )
+        ),
+        Depends(
+            require_project_permission(
+                Permissions.REQUIREMENT_EDIT
+            )
+        ),
+    ],
+)
 def extract_and_save_requirements(project_id: int, document_id: int):
 
     with get_connection() as conn:
@@ -372,7 +392,12 @@ def extract_and_save_requirements(project_id: int, document_id: int):
 
 
 @router.get("/")
-def get_project_requirements(project_id: int):
+def get_project_requirements(
+    project_id: int,
+    authorized_user: dict = Depends(
+        require_project_permission(Permissions.REQUIREMENT_VIEW)
+    ),
+):
 
     with get_connection() as conn:
 

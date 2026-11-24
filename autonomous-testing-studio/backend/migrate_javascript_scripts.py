@@ -1,8 +1,8 @@
 ﻿import sqlite3
-from pathlib import Path
+from backend.database import configured_database_path
 
-BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "autonomous_testing_studio.db"
+DB_PATH = configured_database_path()
+
 
 
 def migrate():
@@ -79,3 +79,4 @@ def migrate():
 
 if __name__ == "__main__":
     migrate()
+

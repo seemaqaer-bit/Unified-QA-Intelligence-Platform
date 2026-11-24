@@ -1,19 +1,50 @@
-
+import logging
 import multiprocessing
 import os
 import subprocess
 import time
 
+from backend.execution.config import EXECUTION_SETTINGS
+from backend.execution.process_isolation import (
+    process_started,
+    process_is_alive,
+    terminate_process_tree,
+    cleanup_job_object,
+)
+from backend.execution.windows_job_object import (
+    create_job_object,
+    assign_process_to_job,
+    close_job_object,
+    terminate_job_object,
+)
 from backend.execution.playwright_runner import (
     MAX_EXECUTION_DURATION_MS,
     execute_playwright_steps,
 )
 
+logger = logging.getLogger(__name__)
 
-def _worker(send_connection, application_url, execution_steps, timeout_ms):
-    """Run Playwright in an isolated child process."""
+
+def _worker(
+    send_connection,
+    start_event,
+    application_url,
+    execution_steps,
+    timeout_ms,
+):
+    """Wait for parent authorization before starting Playwright."""
 
     try:
+        if not start_event.wait(
+            timeout=(
+                EXECUTION_SETTINGS
+                .worker_authorization_timeout_seconds
+            )
+        ):
+            raise RuntimeError(
+                "Worker startup authorization timed out."
+            )
+
         result = execute_playwright_steps(
             application_url=application_url,
             execution_steps=execution_steps,
@@ -21,7 +52,9 @@ def _worker(send_connection, application_url, execution_steps, timeout_ms):
         )
 
         if not isinstance(result, dict):
-            raise TypeError("Playwright runner returned an invalid result.")
+            raise TypeError(
+                "Playwright runner returned an invalid result."
+            )
 
         send_connection.send({
             "kind": "result",
@@ -45,90 +78,69 @@ def _failure_result(status, error_message, started):
     return {
         "status": status,
         "error_message": error_message,
-        "duration_ms": int((time.perf_counter() - started) * 1000),
+        "duration_ms": int(
+            (time.perf_counter() - started) * 1000
+        ),
         "screenshot_path": None,
         "trace_path": None,
         "evidence_suppressed_for_secrets": False,
     }
 
+
+# Compatibility wrappers retained for existing tests and callers.
 def _process_started(process):
-    """Safely check whether a multiprocessing process was started."""
-
-    if process is None:
-        return False
-
-    try:
-        return process.pid is not None
-    except (AssertionError, ValueError):
-        return False
+    return process_started(process)
 
 
 def _process_is_alive(process):
-    """Check process state without failing for an unstarted process."""
+    return process_is_alive(process)
 
-    if not _process_started(process):
-        return False
-
-    try:
-        return process.is_alive()
-    except (AssertionError, ValueError):
-        return False
 
 def _terminate_process_tree(process):
-    """Terminate the worker and its browser descendants."""
-
-    if not _process_started(process):
-        return
-
-    if os.name == "nt":
-        try:
-            subprocess.run(
-                [
-                    "taskkill",
-                    "/PID",
-                    str(process.pid),
-                    "/T",
-                    "/F",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=8,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-
-    if _process_is_alive(process):
-        process.terminate()
-        process.join(timeout=2)
-
-    if _process_is_alive(process):
-        process.kill()
-        process.join(timeout=2)
+    return terminate_process_tree(
+        process,
+        os_module=os,
+        subprocess_module=subprocess,
+    )
 
 
 def execute_playwright_supervised(
-    application_url: str,
-    execution_steps: list[dict],
-    timeout_ms: int = 10000,
-) -> dict:
-    """
-    Execute Playwright in a separate process.
-
-    The parent process enforces the overall execution deadline.
-    Existing runner response fields are preserved.
-    """
-
+    application_url,
+    execution_steps,
+    timeout_ms=EXECUTION_SETTINGS.default_timeout_ms,
+):
     started = time.perf_counter()
-
     timeout_seconds = MAX_EXECUTION_DURATION_MS / 1000
 
     process = None
     receive_connection = None
     send_connection = None
+    job_handle = None
+    result = None
+    cleanup_errors = []
+    process_tree_fallback_attempted = False
 
     try:
+        if os.name != "nt":
+            raise RuntimeError(
+                "Browser execution is disabled: verified process "
+                "isolation is not available on this platform."
+            )
+
         context = multiprocessing.get_context("spawn")
+        start_event = context.Event()
+
+        memory_limit_bytes = (
+            EXECUTION_SETTINGS.memory_limit_mb * 1024 * 1024
+        )
+
+        job_handle = create_job_object(
+            memory_limit_bytes=memory_limit_bytes,
+            cpu_rate_percent=EXECUTION_SETTINGS.cpu_rate_percent,
+            active_process_limit=(
+                EXECUTION_SETTINGS.active_process_limit
+            ),
+        )
 
         receive_connection, send_connection = context.Pipe(
             duplex=False
@@ -138,6 +150,7 @@ def execute_playwright_supervised(
             target=_worker,
             args=(
                 send_connection,
+                start_event,
                 application_url,
                 execution_steps,
                 timeout_ms,
@@ -147,9 +160,12 @@ def execute_playwright_supervised(
 
         process.start()
 
-        # The parent must not retain the worker's sending end.
         send_connection.close()
         send_connection = None
+
+        # Assign worker before authorizing browser execution.
+        assign_process_to_job(job_handle, process.pid)
+        start_event.set()
 
         remaining_seconds = max(
             0,
@@ -157,70 +173,129 @@ def execute_playwright_supervised(
         )
 
         if not receive_connection.poll(remaining_seconds):
-            _terminate_process_tree(process)
-
-            return _failure_result(
+            result = _failure_result(
                 "timed_out",
                 "Maximum execution duration exceeded. "
                 "The browser worker was terminated.",
                 started,
             )
+        else:
+            try:
+                message = receive_connection.recv()
+            except EOFError:
+                message = None
 
-        try:
-            message = receive_connection.recv()
-        except EOFError:
-            message = None
-
-        # Allow the worker to finish its process shutdown.
-        process.join(timeout=2)
-
-        if process.is_alive():
-            _terminate_process_tree(process)
-
-        if not isinstance(message, dict):
-            return _failure_result(
-                "error",
-                "Playwright worker exited without returning a result.",
-                started,
+            process.join(
+                timeout=(
+                    EXECUTION_SETTINGS
+                    .process_terminate_grace_seconds
+                )
             )
 
-        if message.get("kind") == "error":
-            return _failure_result(
-                "error",
-                message.get("error", "Playwright worker failed."),
-                started,
-            )
+            if _process_is_alive(process):
+                result = _failure_result(
+                    "error",
+                    "Playwright worker did not exit within "
+                    "the termination grace period.",
+                    started,
+                )
 
-        result = message.get("result")
+            elif not isinstance(message, dict):
+                result = _failure_result(
+                    "error",
+                    "Playwright worker exited without returning a result.",
+                    started,
+                )
 
-        if not isinstance(result, dict):
-            return _failure_result(
-                "error",
-                "Playwright worker returned an invalid result.",
-                started,
-            )
+            elif message.get("kind") == "error":
+                result = _failure_result(
+                    "error",
+                    message.get("error", "Playwright worker failed."),
+                    started,
+                )
 
-        return result
+            else:
+                worker_result = message.get("result")
+
+                if not isinstance(worker_result, dict):
+                    result = _failure_result(
+                        "error",
+                        "Playwright worker returned an invalid result.",
+                        started,
+                    )
+                else:
+                    result = worker_result
 
     except Exception as exc:
-        if _process_is_alive(process):
-            _terminate_process_tree(process)
+        if (
+            isinstance(exc, RuntimeError)
+            and str(exc).startswith(
+                "Browser execution is disabled:"
+            )
+        ):
+            result = _failure_result(
+                "error",
+                "Browser execution is disabled: verified process "
+                "isolation is not available on this platform.",
+                started,
+            )
+        else:
+            logger.exception(
+                "Playwright execution supervisor failed."
+            )
+            result = _failure_result(
+                "error",
+                "Execution supervisor failed.",
+                started,
+            )
 
-        return _failure_result(
-            "error",
-            f"Execution supervisor error: {type(exc).__name__}: {exc}",
-            started,
-        )
-
+    
     finally:
-        if _process_is_alive(process):
-            _terminate_process_tree(process)
+        if job_handle is not None:
+            errors, process_tree_fallback_attempted = (
+                cleanup_job_object(
+                    job_handle=job_handle,
+                    process=process,
+                    close_job_object=close_job_object,
+                    terminate_job_object=terminate_job_object,
+                    terminate_process_tree=_terminate_process_tree,
+                )
+            )
+            cleanup_errors.extend(errors)
+
+        try:
+            if (
+                _process_is_alive(process)
+                and not process_tree_fallback_attempted
+            ):
+                _terminate_process_tree(process)
+        except Exception:
+            logger.exception(
+                "Playwright worker termination failed."
+            )
+            cleanup_errors.append("Worker termination failed.")
 
         if receive_connection is not None:
-            receive_connection.close()
+            try:
+                receive_connection.close()
+            except Exception:
+                logger.exception(
+                    "Playwright receive connection cleanup failed."
+                )
+                cleanup_errors.append(
+                    "Receive connection cleanup failed."
+                )
 
         if send_connection is not None:
-            send_connection.close()
+            try:
+                send_connection.close()
+            except Exception:
+                logger.exception(
+                    "Playwright send connection cleanup failed."
+                )
+                cleanup_errors.append(
+                    "Send connection cleanup failed."
+                )
 
         if process is not None:
             try:
@@ -230,4 +305,26 @@ def execute_playwright_supervised(
                 ):
                     process.close()
             except (ValueError, OSError, AssertionError):
-                pass
+                logger.exception(
+                    "Playwright worker handle cleanup failed."
+                )
+                cleanup_errors.append(
+                    "Worker handle cleanup failed."
+                )
+
+
+    if cleanup_errors:
+        result = _failure_result(
+            "error",
+            "Execution cleanup failed: " + " | ".join(cleanup_errors),
+            started,
+        )
+
+    if result is None:
+        result = _failure_result(
+            "error",
+            "Execution supervisor did not produce a result.",
+            started,
+        )
+
+    return result

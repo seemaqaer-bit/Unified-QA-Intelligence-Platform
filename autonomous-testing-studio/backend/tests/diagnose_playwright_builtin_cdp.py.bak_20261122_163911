@@ -1,0 +1,100 @@
+﻿import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from playwright.sync_api import sync_playwright
+
+
+class Handler(BaseHTTPRequestHandler):
+    destination_requests = 0
+
+    def do_GET(self):
+        if self.path == "/start":
+            self.send_response(302)
+            self.send_header("Location", "/destination")
+            self.end_headers()
+            return
+
+        if self.path == "/destination":
+            type(self).destination_requests += 1
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Destination reached")
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context()
+            page = context.new_page()
+
+            cdp = context.new_cdp_session(page)
+            paused_requests = []
+
+            def on_paused(params):
+                request_id = params.get("requestId")
+                status = params.get("responseStatusCode")
+
+                if status and 300 <= status < 400:
+                    paused_requests.append({
+                        "url": params.get("request", {}).get("url"),
+                        "status": status,
+                    })
+
+                cdp.send("Fetch.continueRequest", {
+                    "requestId": request_id
+                })
+
+            cdp.on("Fetch.requestPaused", on_paused)
+
+            cdp.send("Fetch.enable", {
+                "patterns": [{
+                    "urlPattern": "*",
+                    "requestStage": "Response",
+                }]
+            })
+
+            response = page.goto(
+                base_url + "/start",
+                wait_until="domcontentloaded",
+                timeout=10000,
+            )
+
+            print("Final URL:", page.url)
+            print("HTTP status:", response.status if response else None)
+            print("Redirect responses intercepted:", paused_requests)
+            print(
+                "Destination requests:",
+                Handler.destination_requests,
+            )
+
+            if not paused_requests:
+                raise RuntimeError("No redirect response was intercepted.")
+
+            print("\nPOC RESULT: PASS")
+
+            cdp.detach()
+            context.close()
+            browser.close()
+
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    main()

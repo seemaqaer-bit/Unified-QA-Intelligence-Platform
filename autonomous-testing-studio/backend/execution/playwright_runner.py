@@ -1,8 +1,10 @@
-
+﻿
 import os
 import re
 import time
 import uuid
+import ipaddress
+import socket
 
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -13,7 +15,7 @@ from playwright.sync_api import (
 )
 
 
-ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts"
+ARTIFACTS_DIR = Path(os.environ.get("ATS_ARTIFACTS_DIR") or (Path(__file__).resolve().parent / "artifacts")).expanduser().resolve()
 
 SUPPORTED_ACTIONS = {
     "navigate",
@@ -100,6 +102,61 @@ def get_origin(url):
         port
     )
 
+def get_websocket_origin(websocket_url):
+    parsed = urlparse(websocket_url or "")
+
+    if (
+        parsed.scheme not in ("ws", "wss")
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
+        raise ValueError("Invalid WebSocket URL.")
+
+    normalized_scheme = (
+        "https" if parsed.scheme == "wss" else "http"
+    )
+
+    try:
+        port = parsed.port or (
+            443 if normalized_scheme == "https" else 80
+        )
+    except ValueError as exc:
+        raise ValueError("Invalid WebSocket URL.") from exc
+
+    return (
+        normalized_scheme,
+        parsed.hostname.lower(),
+        port,
+    )
+
+def guard_websocket_route(route, expected_origin):
+    try:
+        websocket_origin = get_websocket_origin(route.url)
+
+        if websocket_origin != expected_origin:
+            route.close(
+                code=1008,
+                reason="WebSocket origin is not authorized.",
+            )
+            return
+
+        server = route.connect_to_server()
+
+        route.on_message(server.send)
+        server.on_message(route.send)
+
+        route.on_close(server.close)
+        server.on_close(route.close)
+
+    except Exception:
+        try:
+            route.close(
+                code=1008,
+                reason="WebSocket connection rejected.",
+            )
+        except Exception:
+            pass
 
 def validate_application_url(application_url):
 
@@ -113,17 +170,151 @@ def validate_application_url(application_url):
     ):
         raise ValueError("Invalid application URL.")
 
-    if (
-        parsed.scheme == "http"
-        and parsed.hostname not in ("localhost", "127.0.0.1", "::1")
-    ):
-        raise ValueError(
-            "HTTPS is required for remote test applications. "
-            "HTTP is allowed only for local testing."
+    hostname = parsed.hostname.lower()
+
+    try:
+        port = parsed.port or (
+            443 if parsed.scheme == "https" else 80
         )
+    except ValueError:
+        raise ValueError("Invalid application URL.")
+
+    # Allow HTTP only for explicitly supported local development hosts.
+    local_hosts = {"localhost", "127.0.0.1", "::1"}
+
+    if parsed.scheme == "http":
+        if hostname not in local_hosts:
+            raise ValueError(
+                "HTTPS is required for remote test applications. "
+                "HTTP is allowed only for local testing."
+            )
+
+        return get_origin(application_url)
+
+    # HTTPS: reject non-public IP addresses and unsafe DNS results.
+    try:
+        try:
+            addresses = {
+                ipaddress.ip_address(hostname)
+            }
+        except ValueError:
+            resolved = socket.getaddrinfo(
+                hostname,
+                port,
+                type=socket.SOCK_STREAM,
+            )
+
+            addresses = {
+                ipaddress.ip_address(result[4][0])
+                for result in resolved
+            }
+
+        if not addresses:
+            raise ValueError("No IP addresses resolved.")
+
+        if any(
+                    not address.is_global
+                    or address.is_private
+                    or address.is_loopback
+                    or address.is_link_local
+                    or address.is_multicast
+                    or address.is_reserved
+                    or address.is_unspecified
+                    for address in addresses
+                ):
+            raise ValueError(
+                "Application URL resolves to a non-public IP address."
+            )
+
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            "Application URL could not be safely validated."
+        ) from exc
 
     return get_origin(application_url)
 
+def build_chromium_host_resolver_args(application_url):
+    """
+    Validate the application's DNS destinations and pin Chromium
+    to one validated address for the lifetime of this browser process.
+
+    The original hostname remains in the navigation URL, preserving
+    hostname-based TLS certificate verification.
+    """
+    validate_application_url(application_url)
+
+    parsed = urlparse(application_url)
+    hostname = parsed.hostname.lower()
+
+    try:
+        port = parsed.port or (
+            443 if parsed.scheme == "https" else 80
+        )
+
+        # IP-literal destinations do not require DNS pinning.
+        try:
+            literal_ip = ipaddress.ip_address(hostname)
+        except ValueError:
+            literal_ip = None
+
+        if literal_ip is not None:
+            if parsed.scheme == "http":
+                if not literal_ip.is_loopback:
+                    raise ValueError("Unsafe local HTTP destination.")
+            elif not literal_ip.is_global:
+                raise ValueError("Unsafe HTTPS destination.")
+
+            return []
+
+        resolved = socket.getaddrinfo(
+            hostname,
+            port,
+            type=socket.SOCK_STREAM,
+        )
+
+        addresses = {
+            ipaddress.ip_address(result[4][0])
+            for result in resolved
+        }
+
+        if not addresses:
+            raise ValueError("No DNS addresses resolved.")
+
+        if parsed.scheme == "https":
+            if any(not address.is_global for address in addresses):
+                raise ValueError("Unsafe HTTPS DNS destination.")
+        else:
+            # HTTP remains restricted to local development hosts.
+            if hostname not in {"localhost"}:
+                raise ValueError("Unsafe local HTTP hostname.")
+
+            if any(not address.is_loopback for address in addresses):
+                raise ValueError("Unsafe localhost DNS destination.")
+
+        # Prefer IPv4 for compatibility with common local development
+        # servers. Use IPv6 only when no IPv4 result is available.
+        selected = sorted(
+            addresses,
+            key=lambda address: (
+                address.version != 4,
+                address.packed,
+            ),
+        )[0]
+
+        selected_ip = (
+            f"[{selected.compressed}]"
+            if selected.version == 6
+            else selected.compressed
+        )
+
+        return [
+            f"--host-resolver-rules=MAP {hostname} {selected_ip}"
+        ]
+
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            "Application URL could not be safely pinned."
+        ) from exc
 
 def resolve_input_value(step):
 
@@ -374,9 +565,14 @@ def execute_playwright_steps(
             try:
 
                 # Browser startup
+                chromium_args = build_chromium_host_resolver_args(
+                    application_url
+                )
+
                 browser = playwright.chromium.launch(
                     headless=True,
-                    timeout=get_remaining_timeout_ms(started)
+                    timeout=get_remaining_timeout_ms(started),
+                    args=chromium_args,
                 )
 
                 context = browser.new_context(
@@ -410,6 +606,13 @@ def execute_playwright_steps(
                 # Restrict all browser network requests to the
                 # authorized application origin.
                 context.route("**/*", guard_request)
+                context.route_web_socket(
+                    "**/*",
+                    lambda route: guard_websocket_route(
+                        route,
+                        expected_origin,
+                    ),
+                )
 
                 # Start trace only when evidence is permitted.
                 if capture_evidence:
@@ -654,3 +857,4 @@ def execute_playwright_steps(
         "trace_path": trace_path,
         "evidence_suppressed_for_secrets": uses_runtime_secrets
     }
+

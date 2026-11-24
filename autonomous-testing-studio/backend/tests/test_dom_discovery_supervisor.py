@@ -1,4 +1,4 @@
-import pytest
+﻿import pytest
 
 import backend.execution.dom_discovery_supervisor as supervisor
 
@@ -149,7 +149,7 @@ def test_process_start_failure_returns_error(monkeypatch):
     )
 
     assert result["status"] == "error"
-    assert "simulated startup failure" in result["error_message"]
+    assert "DOM discovery supervisor failed." in result["error_message"]
     assert context.receive.closed is True
     assert context.send.closed is True
     assert context.process.started is False
@@ -365,3 +365,385 @@ def test_windows_taskkill_timeout_falls_back_to_terminate(monkeypatch):
     assert calls[0][1]["timeout"] == 8
     assert process.terminated is True
     assert process.alive is False
+
+
+class FakeEvent:
+    def __init__(self):
+        self.set_called = False
+        self.wait_called = False
+
+    def set(self):
+        self.set_called = True
+
+    def wait(self, timeout=None):
+        self.wait_called = True
+        return self.set_called
+
+
+def _fake_context_event(self):
+    self.event = FakeEvent()
+    return self.event
+
+
+FakeContext.Event = _fake_context_event
+def test_worker_logs_connection_close_failure(
+    monkeypatch,
+    caplog,
+):
+    class CloseFailingConnection:
+        def __init__(self):
+            self.sent_messages = []
+
+        def send(self, message):
+            self.sent_messages.append(message)
+
+        def close(self):
+            raise OSError("simulated connection close failure")
+
+    event = FakeEvent()
+    event.set()
+
+    connection = CloseFailingConnection()
+
+    monkeypatch.setattr(
+        supervisor,
+        "discover_dom_elements",
+        lambda **kwargs: {"status": "success"},
+    )
+
+    with caplog.at_level("ERROR"):
+        supervisor._worker(
+            connection,
+            "http://localhost:8000",
+            10000,
+            event,
+        )
+
+    assert connection.sent_messages == [{
+        "kind": "result",
+        "result": {"status": "success"},
+    }]
+
+    assert any(
+        "DOM discovery worker connection cleanup failed."
+        in record.getMessage()
+        for record in caplog.records
+    )
+
+@pytest.fixture(autouse=True)
+def install_default_isolation_mocks(monkeypatch):
+    from types import SimpleNamespace
+
+    create_calls = []
+    assignment_calls = []
+    close_calls = []
+    terminate_calls = []
+
+    def fake_create_job_object(**kwargs):
+        create_calls.append(kwargs)
+        return "fake-job"
+
+    def fake_assign_process_to_job(handle, process_id):
+        assignment_calls.append((handle, process_id))
+
+    def fake_close_job_object(handle):
+        close_calls.append(handle)
+
+    def fake_terminate_job_object(handle):
+        terminate_calls.append(handle)
+
+    monkeypatch.setattr(
+        supervisor,
+        "os",
+        SimpleNamespace(name="nt"),
+    )
+    monkeypatch.setattr(
+        supervisor,
+        "create_job_object",
+        fake_create_job_object,
+    )
+    monkeypatch.setattr(
+        supervisor,
+        "assign_process_to_job",
+        fake_assign_process_to_job,
+    )
+    monkeypatch.setattr(
+        supervisor,
+        "close_job_object",
+        fake_close_job_object,
+    )
+    monkeypatch.setattr(
+        supervisor,
+        "terminate_job_object",
+        fake_terminate_job_object,
+    )
+    monkeypatch.setattr(
+        supervisor.subprocess,
+        "run",
+        lambda *args, **kwargs: None,
+    )
+
+    return {
+        "create_calls": create_calls,
+        "assignment_calls": assignment_calls,
+        "close_calls": close_calls,
+        "terminate_calls": terminate_calls,
+    }
+
+
+def test_job_object_uses_configured_resource_limits(
+    monkeypatch,
+    install_default_isolation_mocks,
+):
+    context = FakeContext(
+        message={
+            "kind": "result",
+            "result": {"status": "success"},
+        }
+    )
+    install_fake_context(monkeypatch, context)
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "success"
+
+    expected_memory = (
+        supervisor.EXECUTION_SETTINGS.memory_limit_mb
+        * 1024
+        * 1024
+    )
+
+    assert install_default_isolation_mocks["create_calls"] == [{
+        "memory_limit_bytes": expected_memory,
+        "cpu_rate_percent": (
+            supervisor.EXECUTION_SETTINGS.cpu_rate_percent
+        ),
+        "active_process_limit": (
+            supervisor.EXECUTION_SETTINGS.active_process_limit
+        ),
+    }]
+
+
+def test_worker_is_assigned_before_authorization(
+    monkeypatch,
+    install_default_isolation_mocks,
+):
+    context = FakeContext(
+        message={
+            "kind": "result",
+            "result": {"status": "success"},
+        }
+    )
+    install_fake_context(monkeypatch, context)
+
+    def verify_assignment(handle, process_id):
+        assert handle == "fake-job"
+        assert process_id == context.process.pid
+        assert context.event.set_called is False
+        install_default_isolation_mocks["assignment_calls"].append(
+            (handle, process_id)
+        )
+
+    monkeypatch.setattr(
+        supervisor,
+        "assign_process_to_job",
+        verify_assignment,
+    )
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "success"
+    assert context.event.set_called is True
+    assert len(
+        install_default_isolation_mocks["assignment_calls"]
+    ) == 1
+
+
+def test_assignment_failure_does_not_authorize_worker(
+    monkeypatch,
+):
+    context = FakeContext(alive_after_start=True)
+    install_fake_context(monkeypatch, context)
+
+    def fail_assignment(handle, process_id):
+        raise OSError("simulated assignment failure")
+
+    monkeypatch.setattr(
+        supervisor,
+        "assign_process_to_job",
+        fail_assignment,
+    )
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "error"
+    assert "DOM discovery supervisor failed." in result["error_message"]
+    assert context.event.set_called is False
+    assert context.process.terminated is True
+
+
+def test_job_object_creation_failure_prevents_worker_creation(
+    monkeypatch,
+):
+    context = FakeContext()
+    install_fake_context(monkeypatch, context)
+
+    def fail_creation(**kwargs):
+        raise OSError("simulated job creation failure")
+
+    monkeypatch.setattr(
+        supervisor,
+        "create_job_object",
+        fail_creation,
+    )
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "error"
+    assert "DOM discovery supervisor failed." in result["error_message"]
+    assert context.process is None
+    assert context.receive.closed is False
+    assert context.send.closed is False
+
+
+def test_non_windows_platform_rejects_before_worker_creation(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    context = FakeContext()
+
+    monkeypatch.setattr(
+        supervisor,
+        "os",
+        SimpleNamespace(name="posix"),
+    )
+
+    def unexpected_context_creation(method):
+        pytest.fail("Multiprocessing context must not be created.")
+
+    monkeypatch.setattr(
+        supervisor.multiprocessing,
+        "get_context",
+        unexpected_context_creation,
+    )
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "error"
+    assert "isolation is not available" in result["error_message"]
+    assert context.process is None
+
+
+def test_job_object_cleanup_failure_overrides_successful_result(
+    monkeypatch,
+):
+    context = FakeContext(
+        message={
+            "kind": "result",
+            "result": {"status": "success"},
+        }
+    )
+    install_fake_context(monkeypatch, context)
+
+    close_attempts = []
+
+    def fail_close(handle):
+        close_attempts.append(handle)
+        raise OSError("simulated close failure")
+
+    monkeypatch.setattr(
+        supervisor,
+        "close_job_object",
+        fail_close,
+    )
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "error"
+    assert "Job Object cleanup failed" in result["error_message"]
+
+    assert close_attempts == ["fake-job", "fake-job"]
+
+
+def test_job_object_cleanup_failure_attempts_termination_and_retry(
+    monkeypatch,
+    install_default_isolation_mocks,
+):
+    context = FakeContext(
+        message={
+            "kind": "result",
+            "result": {"status": "success"},
+        }
+    )
+    install_fake_context(monkeypatch, context)
+
+    close_attempts = []
+
+    def fail_first_close(handle):
+        close_attempts.append(handle)
+        if len(close_attempts) == 1:
+            raise OSError("first close failed")
+
+    monkeypatch.setattr(
+        supervisor,
+        "close_job_object",
+        fail_first_close,
+    )
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "error"
+    assert len(close_attempts) == 2
+    assert install_default_isolation_mocks["terminate_calls"] == [
+        "fake-job"
+    ]
+
+
+    assert context.process.closed is True
+
+def test_alive_worker_result_is_rejected_and_worker_is_terminated(
+    monkeypatch,
+    install_default_isolation_mocks,
+):
+    context = FakeContext(
+        message={
+            "kind": "result",
+            "result": {"status": "success"},
+        },
+        alive_after_start=True,
+    )
+    install_fake_context(monkeypatch, context)
+
+    result = supervisor.execute_dom_discovery_supervised(
+        application_url="http://localhost:8000",
+    )
+
+    assert result["status"] == "error"
+    assert result["error_message"] == (
+        "DOM discovery worker did not exit after returning a result."
+    )
+
+    assert context.process.terminated is True
+    assert context.process.closed is True
+    assert context.receive.closed is True
+    assert context.send.closed is True
+
+    assert install_default_isolation_mocks["close_calls"] == [
+        "fake-job"
+    ]
+

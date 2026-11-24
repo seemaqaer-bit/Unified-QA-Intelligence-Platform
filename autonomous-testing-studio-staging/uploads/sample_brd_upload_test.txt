@@ -1,0 +1,13 @@
+﻿BRD: Sample E-Commerce Application
+
+Requirement ID: REQ-LOGIN-001
+Title: Customer Login
+
+Description:
+The application should allow registered customers to log in.
+
+Acceptance Criteria:
+1. Customer must enter a registered email address.
+2. Customer must enter a valid password.
+3. Successful login should redirect to the customer dashboard.
+4. Invalid credentials should display an error message.

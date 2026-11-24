@@ -97,6 +97,11 @@ def load_auth_settings() -> AuthSettings:
         "http://127.0.0.1:5173" if environment != "production" else "",
     ).strip().rstrip("/")
 
+    if environment == "development" and not frontend_base_url:
+        raise RuntimeError(
+            "ATS_FRONTEND_BASE_URL is required in development."
+        )
+
     if frontend_base_url:
         parsed_frontend_url = urlsplit(frontend_base_url)
 
@@ -117,11 +122,6 @@ def load_auth_settings() -> AuthSettings:
             raise RuntimeError(
                 "HTTPS is required for the production frontend URL."
             )
-
-    if environment == "development" and not frontend_base_url:
-        raise RuntimeError(
-            "ATS_FRONTEND_BASE_URL is required in development."
-        )
 
     return AuthSettings(
         session_idle_minutes=_read_int(
